@@ -1,6 +1,8 @@
 import Flutter
 import UIKit
+#if canImport(UlaqCore)
 import UlaqCore
+#endif
 
 /// Flutter MethodChannel bridge to the official `UlaqCore` iOS SDK.
 public class UlaqPlugin: NSObject, FlutterPlugin {

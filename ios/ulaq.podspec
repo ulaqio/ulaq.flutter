@@ -4,7 +4,9 @@ Pod::Spec.new do |s|
   s.summary          = 'Official Ulaq Flutter SDK plugin.'
   s.description      = <<-DESC
 Flutter MethodChannel bridge for Ulaq device registration, userId fan-out, and
-HMAC-signed notification delivery/open receipts powered by UlaqCore.
+HMAC-signed notification delivery/open receipts. Supports Flutter Swift Package
+Manager natively (`ios/ulaq/Package.swift`) and retains this podspec for legacy
+CocoaPods projects without requiring CocoaPods Trunk.
                        DESC
   s.homepage         = 'https://ulaq.io'
   s.license          = { :type => 'MIT', :file => '../LICENSE' }
@@ -19,7 +21,9 @@ HMAC-signed notification delivery/open receipts powered by UlaqCore.
   }
 
   s.dependency 'Flutter'
-  s.dependency 'UlaqCore', '~> 1.0'
 
-  s.source_files = 'Classes/**/*'
+  s.source_files = 'ulaq/Sources/ulaq/**/*.{swift,h,m}', 'Vendor/UlaqCore/**/*.{swift,h,m}'
+  s.resource_bundles = {
+    'ulaq_privacy' => ['Vendor/UlaqCore/PrivacyInfo.xcprivacy']
+  }
 end

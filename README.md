@@ -118,12 +118,12 @@ unawaited(Ulaq.receipt(nid: nid, status: NotificationStatus.opened));
 Without a Notification Service Extension, iOS still reports **opened** and **foreground delivered** receipts automatically. To also count **delivered** while the app is terminated:
 
 1. In Xcode, add the **App Groups** capability to **both** `Runner` and your Notification Service Extension target using the exact identifier **`group.<mainBundleId>`** (e.g. `com.example.app` → `group.com.example.app`).
-2. Add `UlaqCore` to the NSE target only in `ios/Podfile`:
+2. Add **`UlaqCore`** to your Notification Service Extension target via **Swift Package Manager** (`https://github.com/ulaqio/ulaq.ios`, version `1.0.0`), or for legacy CocoaPods in `ios/Podfile`:
 
 ```ruby
 target 'NotificationService' do
   use_frameworks!
-  pod 'UlaqCore', '~> 1.0'
+  pod 'UlaqCore', :git => 'https://github.com/ulaqio/ulaq.ios.git', :tag => '1.0.0'
 end
 ```
 
