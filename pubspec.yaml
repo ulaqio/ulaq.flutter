@@ -1,0 +1,38 @@
+name: ulaq
+description: Official Ulaq Flutter SDK — device registration, userId fan-out, delivery & open receipts, and inbox for Firebase push notifications.
+version: 1.0.0
+homepage: https://ulaq.io
+repository: https://github.com/ulaqio/ulaq.flutter
+issue_tracker: https://github.com/ulaqio/ulaq.flutter/issues
+documentation: https://docs.ulaq.io
+
+topics:
+  - push-notifications
+  - fcm
+  - firebase
+  - messaging
+  - notifications
+
+environment:
+  sdk: '>=3.5.0 <4.0.0'
+  flutter: '>=3.24.0'
+
+dependencies:
+  crypto: ^3.0.6
+  firebase_messaging: '>=15.0.0 <18.0.0'
+  flutter:
+    sdk: flutter
+
+dev_dependencies:
+  flutter_lints: '>=4.0.0 <7.0.0'
+  flutter_test:
+    sdk: flutter
+
+flutter:
+  plugin:
+    platforms:
+      android:
+        package: io.ulaq.flutter
+        pluginClass: UlaqPlugin
+      ios:
+        pluginClass: UlaqPlugin

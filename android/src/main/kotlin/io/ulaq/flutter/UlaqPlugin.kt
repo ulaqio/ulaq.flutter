@@ -1,0 +1,114 @@
+package io.ulaq.flutter
+
+import android.content.Context
+import io.flutter.embedding.engine.plugins.FlutterPlugin
+import io.flutter.plugin.common.MethodCall
+import io.flutter.plugin.common.MethodChannel
+import io.flutter.plugin.common.MethodChannel.MethodCallHandler
+import io.flutter.plugin.common.MethodChannel.Result
+import io.ulaq.sdk.UlaqClient
+
+/// Flutter MethodChannel bridge to the official `io.ulaq:ulaq-android` SDK.
+class UlaqPlugin : FlutterPlugin, MethodCallHandler {
+  private lateinit var channel: MethodChannel
+  private var context: Context? = null
+
+  override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
+    context = binding.applicationContext
+    channel = MethodChannel(binding.binaryMessenger, "ulaq")
+    channel.setMethodCallHandler(this)
+    UlaqClient.syncLogging(binding.applicationContext)
+  }
+
+  override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
+    channel.setMethodCallHandler(null)
+    context = null
+  }
+
+  override fun onMethodCall(call: MethodCall, result: Result) {
+    val ctx = context
+    if (ctx == null) {
+      result.error("no_context", "Plugin not attached", null)
+      return
+    }
+
+    when (call.method) {
+      "init" -> {
+        val projectId = call.argument<String>("projectId")?.trim().orEmpty()
+        val statsKey = call.argument<String>("statsKey")?.trim().orEmpty()
+
+        if (projectId.isEmpty() || statsKey.isEmpty()) {
+          result.error("invalid_args", "projectId and statsKey required", null)
+          return
+        }
+
+        val clientId = UlaqClient.init(
+          context = ctx,
+          projectId = projectId,
+          statsKey = statsKey,
+          isTestDevice = call.argument<Boolean>("isTestDevice") ?: false,
+          userId = call.argument("userId"),
+          enableLogs = call.argument<Boolean>("enableLogs") ?: false,
+          token = call.argument("token"),
+          locale = call.argument("locale"),
+          debugMode = call.argument("debugMode"),
+        )
+        result.success(clientId)
+      }
+
+      "hello" -> {
+        UlaqClient.hello(
+          context = ctx,
+          token = call.argument("token"),
+          locale = call.argument("locale"),
+          debugMode = call.argument("debugMode"),
+          isTestDevice = call.argument("isTestDevice"),
+          userId = call.argument("userId"),
+        )
+        result.success(null)
+      }
+
+      "setTestDevice" -> {
+        val enabled = call.argument<Boolean>("isTestDevice") ?: false
+        UlaqClient.setTestDevice(ctx, enabled)
+        result.success(null)
+      }
+
+      "identify" -> {
+        val uid = call.argument<String>("userId")?.trim().orEmpty()
+        if (uid.isEmpty() || uid.length > 128) {
+          result.error("invalid_args", "userId must be 1..128 chars", null)
+          return
+        }
+        UlaqClient.identify(ctx, uid)
+        result.success(null)
+      }
+
+      "logout" -> {
+        UlaqClient.logout(ctx)
+        result.success(null)
+      }
+
+      "userId" -> {
+        result.success(UlaqClient.getUserId(ctx))
+      }
+
+      "receipt" -> {
+        val nid = call.argument<String>("nid")?.trim().orEmpty()
+        val status = call.argument<Int>("status") ?: -1
+        UlaqClient.receipt(ctx, nid, status)
+        result.success(null)
+      }
+
+      "clientId" -> {
+        result.success(UlaqClient.getClientId(ctx))
+      }
+
+      "isInitialized" -> {
+        result.success(UlaqClient.isInitialized(ctx))
+      }
+
+      else -> result.notImplemented()
+    }
+  }
+}

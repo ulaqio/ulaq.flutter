@@ -1,0 +1,227 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:crypto/crypto.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:ulaq/ulaq.dart';
+
+final class _RealHttpOverrides extends HttpOverrides {}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  const channel = MethodChannel('ulaq');
+  final calls = <MethodCall>[];
+
+  setUp(() async {
+    calls.clear();
+    await Ulaq.resetForTesting();
+    Ulaq.platformOverride = 'ios';
+    Ulaq.skipFirebaseAttachForTesting = true;
+
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+      calls.add(call);
+      switch (call.method) {
+        case 'init':
+          return 'TEST-CLIENT-ID-123';
+        case 'clientId':
+          return 'TEST-CLIENT-ID-123';
+        case 'isInitialized':
+          return true;
+        default:
+          return null;
+      }
+    });
+  });
+
+  tearDown(() async {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, null);
+    await Ulaq.resetForTesting();
+  });
+
+  group('Ulaq.init', () {
+    test('rejects empty projectId or statsKey', () async {
+      await expectLater(
+        Ulaq.init(projectId: '  ', statsKey: 'secret'),
+        throwsArgumentError,
+      );
+      await expectLater(
+        Ulaq.init(projectId: 'proj', statsKey: ''),
+        throwsArgumentError,
+      );
+    });
+
+    test('forwards projectId, statsKey, and isTestDevice to native', () async {
+      await Ulaq.init(
+        projectId: 'proj_pub_1',
+        statsKey: 'stats_sec_1',
+        isTestDevice: true,
+        enableLogs: false,
+      );
+
+      expect(Ulaq.isInitialized, isTrue);
+      expect(Ulaq.isTestDevice, isTrue);
+      expect(Ulaq.clientId, 'test-client-id-123');
+      expect(calls, hasLength(1));
+      expect(calls.first.method, 'init');
+
+      final args = Map<String, Object?>.from(
+        calls.first.arguments as Map<Object?, Object?>,
+      );
+      expect(args['projectId'], 'proj_pub_1');
+      expect(args['statsKey'], 'stats_sec_1');
+      expect(args['isTestDevice'], isTrue);
+      expect(args['enableLogs'], isFalse);
+      expect(args.containsKey('debugMode'), isTrue);
+    });
+
+    test('defaults isTestDevice to false', () async {
+      await Ulaq.init(
+        projectId: 'proj_pub_1',
+        statsKey: 'stats_sec_1',
+        enableLogs: false,
+      );
+
+      expect(Ulaq.isTestDevice, isFalse);
+      final args = Map<String, Object?>.from(
+        calls.first.arguments as Map<Object?, Object?>,
+      );
+      expect(args['isTestDevice'], isFalse);
+    });
+  });
+
+  group('Ulaq.setTestDevice', () {
+    test('updates flag and invokes native setTestDevice', () async {
+      await Ulaq.init(
+        projectId: 'proj_pub_1',
+        statsKey: 'stats_sec_1',
+        enableLogs: false,
+      );
+      calls.clear();
+
+      await Ulaq.setTestDevice(enabled: true);
+      expect(Ulaq.isTestDevice, isTrue);
+      expect(calls, hasLength(1));
+      expect(calls.first.method, 'setTestDevice');
+      expect(
+        (calls.first.arguments as Map<Object?, Object?>)['isTestDevice'],
+        isTrue,
+      );
+    });
+  });
+
+  group('Ulaq.identify & Ulaq.logout', () {
+    test('validates userId, calls identify, and clears on logout', () async {
+      await Ulaq.init(
+        projectId: 'proj_pub_1',
+        statsKey: 'stats_sec_1',
+        userId: 'user_42',
+        enableLogs: false,
+      );
+      expect(Ulaq.userId, 'user_42');
+      final initArgs = Map<String, Object?>.from(
+        calls.first.arguments as Map<Object?, Object?>,
+      );
+      expect(initArgs['userId'], 'user_42');
+      calls.clear();
+
+      await expectLater(Ulaq.identify('   '), throwsArgumentError);
+      await Ulaq.identify(' user_99 ');
+      expect(Ulaq.userId, 'user_99');
+      expect(calls, hasLength(1));
+      expect(calls.first.method, 'identify');
+      expect(calls.first.arguments, {'userId': 'user_99'});
+
+      calls.clear();
+      await Ulaq.logout();
+      expect(Ulaq.userId, isNull);
+      expect(calls, hasLength(1));
+      expect(calls.first.method, 'logout');
+    });
+  });
+
+  group('Ulaq.receipt', () {
+    test('skips empty nid and forwards trimmed nid + status id', () async {
+      await Ulaq.receipt(nid: '   ', status: NotificationStatus.opened);
+      expect(calls, isEmpty);
+
+      await Ulaq.receipt(nid: '  order-42  ', status: NotificationStatus.opened);
+      expect(calls, hasLength(1));
+      expect(calls.first.method, 'receipt');
+      expect(calls.first.arguments, {'nid': 'order-42', 'status': 2});
+    });
+  });
+
+  group('Ulaq.inbox', () {
+    test('signs GET with HMAC-SHA256 and parses items envelope', () async {
+      const projectId = 'proj_pub_1';
+      const statsKey = 'super_secret_stats_key';
+
+      String? capturedPath;
+      String? capturedTs;
+      String? capturedSig;
+
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+
+      server.listen((request) async {
+        capturedPath = request.uri.path;
+        capturedTs = request.headers.value('x-timestamp');
+        capturedSig = request.headers.value('x-signature');
+        request.response
+          ..statusCode = HttpStatus.ok
+          ..headers.contentType = ContentType.json
+          ..write(
+            jsonEncode({
+              'status': true,
+              'data': {
+                'items': [
+                  {
+                    'nid': 'n-100',
+                    'sentAt': '2026-12-07T12:00:00Z',
+                    'topic': 'news',
+                    'notification': {'title': 'Hello', 'body': 'World'},
+                    'data': {'orderId': '42'},
+                  },
+                ],
+              },
+            }),
+          );
+        await request.response.close();
+      });
+
+      await Ulaq.init(
+        projectId: projectId,
+        statsKey: statsKey,
+        enableLogs: false,
+        sendBaseUrl: 'http://${server.address.address}:${server.port}',
+      );
+
+      final items = await HttpOverrides.runWithHttpOverrides(
+        Ulaq.inbox,
+        _RealHttpOverrides(),
+      );
+      expect(items, hasLength(1));
+      expect(items.first.nid, 'n-100');
+      expect(items.first.notification?.title, 'Hello');
+      expect(items.first.data['orderId'], '42');
+      expect(
+        capturedPath,
+        '/v1/$projectId/notifications/inbox/test-client-id-123',
+      );
+      expect(capturedTs, isNotNull);
+
+      const expectedPath = '/$projectId/notifications/inbox/test-client-id-123';
+      final canonical = 'GET\n$expectedPath\n$capturedTs\n';
+      final digest = Hmac(
+        sha256,
+        utf8.encode(statsKey),
+      ).convert(utf8.encode(canonical));
+      final expectedSig = base64Encode(digest.bytes);
+      expect(capturedSig, expectedSig);
+    });
+  });
+}
