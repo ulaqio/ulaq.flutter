@@ -27,7 +27,7 @@ class _UlaqExampleAppState extends State<UlaqExampleApp> {
       statsKey: 'YOUR_STATS_KEY',
       isTestDevice: kDebugMode,
     );
-    await Ulaq.syncToken();
+    await Ulaq.syncRegistration();
     setState(() {
       _status = 'Initialized · clientId=${Ulaq.clientId ?? "-"}';
     });

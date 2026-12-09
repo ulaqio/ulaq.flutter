@@ -10,7 +10,7 @@ let package = Package(
         .library(name: "ulaq", targets: ["ulaq"]),
     ],
     dependencies: [
-        .package(url: "https://github.com/ulaqio/ulaq.ios.git", from: "1.0.0"),
+        .package(url: "https://github.com/ulaqio/ulaq.ios.git", from: "1.1.0"),
     ],
     targets: [
         .target(

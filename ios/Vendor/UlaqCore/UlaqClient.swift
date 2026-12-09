@@ -95,8 +95,58 @@ public enum UlaqClient {
     UlaqConfig.userId()
   }
 
+  /// True when `value` matches the 22-character Firebase Installation ID (FID)
+  /// format (`^[cdef][A-Za-z0-9_-]{21}$`).
+  public static func isFid(_ value: String) -> Bool {
+    let s = value.trimmingCharacters(in: .whitespacesAndNewlines)
+    let bytes = Array(s.utf8)
+    guard bytes.count == 22 else { return false }
+    let first = bytes[0]
+    guard first == 99 || first == 100 || first == 101 || first == 102 else { return false }
+    for b in bytes.dropFirst() {
+      let ok =
+        (b >= 65 && b <= 90) ||
+        (b >= 97 && b <= 122) ||
+        (b >= 48 && b <= 57) ||
+        b == 95 ||
+        b == 45
+      if !ok { return false }
+    }
+    return true
+  }
+
+  /// True when `FirebaseMessagingInstallationIdEnabled` is `YES` in `Info.plist`.
+  public static func isFidEnabled() -> Bool {
+    Bundle.main.object(forInfoDictionaryKey: "FirebaseMessagingInstallationIdEnabled") as? Bool ?? false
+  }
+
+  /// Syncs a Firebase Installation ID (FID) with Ulaq via `/hi`.
+  public static func syncFid(_ fid: String) {
+    hello(fid: fid)
+  }
+
+  /// Syncs either a Firebase Installation ID (FID) or a legacy FCM registration
+  /// token with Ulaq via `/hi`.
+  public static func syncRegistration(fid: String? = nil, token: String? = nil) {
+    hello(fid: fid, token: token)
+  }
+
+  /// Syncs a legacy FCM registration token via `/hi`.
+  @available(
+    *,
+    deprecated,
+    message: "Use syncFid(_:) or syncRegistration(fid:token:) instead. Kept for legacy FCM token migration compatibility."
+  )
+  public static func syncToken(_ token: String) {
+    hello(token: token)
+  }
+
   /// Posts device hello. Missing metadata fields are collected natively from iOS.
+  ///
+  /// Pass `fid` (recommended for Firebase Messaging 13+ FID mode) or legacy
+  /// `token` during Google's migration window.
   public static func hello(
+    fid: String? = nil,
     token: String? = nil,
     locale: String? = nil,
     isEmulator: Bool? = nil,
@@ -132,7 +182,12 @@ public enum UlaqClient {
       model: trimmed(model) ?? native.model
     ))
 
-    submit(UlaqPending(kind: .hello, token: trimmed(token), locale: trimmed(locale)))
+    let explicit = trimmed(fid) ?? trimmed(token)
+    if let explicit {
+      UlaqConfig.setRegistration(explicit)
+    }
+    let registration = explicit ?? UlaqConfig.registration()
+    submit(UlaqPending(kind: .hello, token: registration, locale: trimmed(locale)))
   }
 
   public static func flushPending() {
@@ -355,7 +410,9 @@ public enum UlaqClient {
       body["appVersion"] = fields.appVersion
       body["brand"] = fields.brand
       body["model"] = fields.model
-      if let token = item.token { body["token"] = token }
+      if let registration = item.token {
+        body[isFid(registration) ? "fid" : "token"] = registration
+      }
       path = "/\(projectId)/hi"
     } else {
       body["status"] = item.status

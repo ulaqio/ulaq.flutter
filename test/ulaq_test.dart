@@ -13,9 +13,11 @@ void main() {
 
   const channel = MethodChannel('ulaq');
   final calls = <MethodCall>[];
+  var mockNativeFidEnabled = false;
 
   setUp(() async {
     calls.clear();
+    mockNativeFidEnabled = false;
     await Ulaq.resetForTesting();
     Ulaq.platformOverride = 'ios';
     Ulaq.skipFirebaseAttachForTesting = true;
@@ -30,6 +32,8 @@ void main() {
           return 'TEST-CLIENT-ID-123';
         case 'isInitialized':
           return true;
+        case 'isFidEnabled':
+          return mockNativeFidEnabled;
         default:
           return null;
       }
@@ -64,12 +68,12 @@ void main() {
 
       expect(Ulaq.isInitialized, isTrue);
       expect(Ulaq.isTestDevice, isTrue);
+      expect(Ulaq.isFidEnabled, isFalse);
       expect(Ulaq.clientId, 'test-client-id-123');
-      expect(calls, hasLength(1));
-      expect(calls.first.method, 'init');
+      final initCall = calls.singleWhere((c) => c.method == 'init');
 
       final args = Map<String, Object?>.from(
-        calls.first.arguments as Map<Object?, Object?>,
+        initCall.arguments as Map<Object?, Object?>,
       );
       expect(args['projectId'], 'proj_pub_1');
       expect(args['statsKey'], 'stats_sec_1');
@@ -86,10 +90,85 @@ void main() {
       );
 
       expect(Ulaq.isTestDevice, isFalse);
+      final initCall = calls.singleWhere((c) => c.method == 'init');
       final args = Map<String, Object?>.from(
-        calls.first.arguments as Map<Object?, Object?>,
+        initCall.arguments as Map<Object?, Object?>,
       );
       expect(args['isTestDevice'], isFalse);
+    });
+
+    test('auto-detects native isFidEnabled and supports explicit useFid',
+        () async {
+      mockNativeFidEnabled = true;
+      await Ulaq.init(
+        projectId: 'proj_pub_1',
+        statsKey: 'stats_sec_1',
+        enableLogs: false,
+      );
+      expect(Ulaq.isFidEnabled, isTrue);
+      expect(calls.any((c) => c.method == 'isFidEnabled'), isTrue);
+
+      calls.clear();
+      await Ulaq.resetForTesting();
+      Ulaq.platformOverride = 'ios';
+      Ulaq.skipFirebaseAttachForTesting = true;
+      await Ulaq.init(
+        projectId: 'proj_pub_1',
+        statsKey: 'stats_sec_1',
+        enableLogs: false,
+        useFid: false,
+      );
+      expect(Ulaq.isFidEnabled, isFalse);
+      expect(calls.any((c) => c.method == 'isFidEnabled'), isFalse);
+    });
+  });
+
+  group('FID & legacy token registration', () {
+    const validFid = 'dK3x9aB2cE4fG5hI6jK7lM';
+    final validLegacyToken = 'dK3x9aB2cE4fG5hI6jK7lM:APA91b${'x' * 120}';
+
+    test('Ulaq.isFid distinguishes 22-char FIS FIDs from legacy tokens', () {
+      expect(Ulaq.isFid(validFid), isTrue);
+      expect(Ulaq.isFid(validLegacyToken), isFalse);
+      expect(Ulaq.isFid('short-random-token-123'), isFalse);
+    });
+
+    test('syncFid and syncRegistration cache fid/registrationId and call hello',
+        () async {
+      await Ulaq.init(
+        projectId: 'proj_pub_1',
+        statsKey: 'stats_sec_1',
+        enableLogs: false,
+        useFid: true,
+      );
+      calls.clear();
+
+      await Ulaq.syncFid(fid: validFid);
+      expect(Ulaq.fid, validFid);
+      expect(Ulaq.registrationId, validFid);
+      expect(calls, hasLength(1));
+      expect(calls.first.method, 'hello');
+      final fidArgs = Map<String, Object?>.from(
+        calls.first.arguments as Map<Object?, Object?>,
+      );
+      expect(fidArgs['token'], validFid);
+
+      calls.clear();
+      await Ulaq.unregister();
+      expect(Ulaq.fid, isNull);
+      expect(Ulaq.registrationId, isNull);
+
+      // Deprecated syncToken remains compatible for both legacy tokens and FIDs.
+      // ignore: deprecated_member_use_from_same_package
+      await Ulaq.syncToken(token: validLegacyToken);
+      expect(Ulaq.registrationId, validLegacyToken);
+      expect(Ulaq.fid, isNull);
+      expect(calls, hasLength(1));
+      expect(calls.first.method, 'hello');
+      final legacyArgs = Map<String, Object?>.from(
+        calls.first.arguments as Map<Object?, Object?>,
+      );
+      expect(legacyArgs['token'], validLegacyToken);
     });
   });
 
@@ -122,8 +201,9 @@ void main() {
         enableLogs: false,
       );
       expect(Ulaq.userId, 'user_42');
+      final initCall = calls.singleWhere((c) => c.method == 'init');
       final initArgs = Map<String, Object?>.from(
-        calls.first.arguments as Map<Object?, Object?>,
+        initCall.arguments as Map<Object?, Object?>,
       );
       expect(initArgs['userId'], 'user_42');
       calls.clear();

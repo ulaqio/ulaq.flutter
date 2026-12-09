@@ -1,6 +1,6 @@
 Pod::Spec.new do |s|
   s.name             = 'ulaq'
-  s.version          = '1.0.0'
+  s.version          = '1.1.0'
   s.summary          = 'Official Ulaq Flutter SDK plugin.'
   s.description      = <<-DESC
 Flutter MethodChannel bridge for Ulaq device registration, userId fan-out, and

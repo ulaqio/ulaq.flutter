@@ -1,1 +1,10 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" />
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <application>
+    <!-- Enables Firebase Installation ID (FID) registration mode by default via manifest merge.
+         Host apps staying on legacy FCM tokens during migration can override with
+         tools:replace="android:value" and android:value="false". -->
+    <meta-data
+      android:name="firebase_messaging_installation_id_enabled"
+      android:value="true" />
+  </application>
+</manifest>

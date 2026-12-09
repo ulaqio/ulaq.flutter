@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.1.0
+
+- Upgraded `firebase_messaging` requirement to `>=17.0.0 <18.0.0` with full **Firebase Installation ID (FID)** registration support (`register()`, `unregister()`, `onRegistered`, `onUnregistered`).
+- Enables **Firebase Installation ID (FID)** registration by default on Android via manifest merge (`firebase_messaging_installation_id_enabled = true`) and auto-detects `FirebaseMessagingInstallationIdEnabled` from `ios/Runner/Info.plist` (with automatic legacy fallback and optional `useFid` override in `Ulaq.init()`).
+- Added `Ulaq.syncRegistration()`, `Ulaq.syncFid()`, `Ulaq.unregister()`, `Ulaq.isFid()`, `Ulaq.isFidEnabled`, `Ulaq.fid`, and `Ulaq.registrationId`.
+- Preserved legacy FCM token migration support (`getToken()` / `onTokenRefresh`) during Google's transition window and marked `Ulaq.syncToken()` and the `token` parameter on `hello()` / `syncRegistration()` as `@Deprecated`.
+- Added native Flutter Swift Package Manager support (`ios/ulaq/Package.swift`) with Trunk-free vendored `UlaqCore` CocoaPods fallback.
+
 ## 1.0.0
 
 - Initial `pub.dev` release of the official `ulaq` Flutter plugin.

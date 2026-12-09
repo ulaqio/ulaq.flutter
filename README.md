@@ -13,12 +13,22 @@ Official Flutter plugin for **[Ulaq](https://ulaq.io)** — a self-managed Fireb
 
 ## Features
 
-- **Native Speed & Reliability:** Bridges directly to the official [`io.ulaq:ulaq-android`](https://github.com/ulaqio/ulaq.android) (Maven Central) and [`UlaqCore`](https://github.com/ulaqio/ulaq.ios) (CocoaPods / SPM) native SDKs.
-- **Minimal Footprint:** Only `crypto` and `firebase_messaging` dependencies — zero code generation, zero `freezed` conflicts, and zero git dependencies.
-- **Automatic Receipts:** Android background delivery receipts via native `UlaqMessagingReceiver`; iOS foreground & tap receipts out of the box + optional NSE for terminated delivery receipts.
-- **Multi-Device `userId` Fan-out:** Call `Ulaq.identify()` on login and `Ulaq.logout()` on sign-out.
+- **Native Speed & Reliability:** Bridges directly to the official [`io.ulaq:ulaq-android`](https://github.com/ulaqio/ulaq.android) (Maven Central) and [`UlaqCore`](https://github.com/ulaqio/ulaq.ios) (native Flutter Swift Package Manager + Trunk-free vendored CocoaPods fallback with `PrivacyInfo.xcprivacy`).
+- **Minimal Footprint:** Only `crypto` and `firebase_messaging` (`>=17.0.0 <18.0.0`) dependencies — zero code generation, zero `freezed` conflicts, and zero git dependencies.
+- **FCM FID + Legacy Token Migration Support:** Automatically detects native Firebase Installation ID (FID) mode (`register()` / `onRegistered` / `onUnregistered`) and seamlessly continues supporting legacy FCM registration tokens (`getToken()` / `onTokenRefresh`) during Google's migration window.
+- **Automatic Receipts:** `Ulaq.init()` registers the device (`/hi`), syncs push registration, and attaches foreground/tap receipt listeners automatically. Android background delivery receipts work via native `UlaqMessagingReceiver`; iOS supports an optional NSE for terminated delivery receipts.
+- **Multi-Device `userId` Fan-out:** Call `Ulaq.identify()` on login (or pass `userId` to `Ulaq.init()`) and `Ulaq.logout()` on sign-out.
 - **7-Day Device Inbox:** Fetch recent notifications delivered to this installation via HMAC-signed `Ulaq.inbox()`.
-- **QA Test Devices:** Pass `isTestDevice: kDebugMode` to target developer phones in one click from the Ulaq Console.
+- **QA Test Devices:** Pass `isTestDevice: kDebugMode` (or toggle at runtime with `Ulaq.setTestDevice()`) to target developer phones in one click from the Ulaq Console.
+
+---
+
+## Requirements
+
+- **Flutter 3.24+** · **Dart 3.5+**
+- **Android:** `minSdk 24` (Android 7.0+) · Java 17
+- **iOS:** iOS 15.0+ · Swift 5.9+ (SwiftPM or CocoaPods — no manual `Podfile` changes needed for `Runner`)
+- **Firebase:** `firebase_messaging` `>=17.0.0 <18.0.0` (`firebase_core` `^5.2.0`)
 
 ---
 
@@ -34,23 +44,47 @@ Or in `pubspec.yaml`:
 
 ```yaml
 dependencies:
-  firebase_core: ^3.12.0
-  firebase_messaging: ^15.2.0
-  ulaq: ^1.0.0
+  firebase_core: ^5.2.0
+  firebase_messaging: ^17.1.0
+  ulaq: ^1.1.0
 ```
 
 > **Prerequisite:** Configure Firebase (`google-services.json` and `GoogleService-Info.plist`) for the same Firebase project whose Service Account JSON you uploaded in [ulaq.io](https://ulaq.io).
 
 ---
 
+## Firebase Installation ID (FID) Mode (Default)
+
+Firebase Messaging 17 replaces legacy registration tokens (`getToken` / `onTokenRefresh`) with **Firebase Installation IDs (FIDs)** (`register` / `onRegistered`).
+
+- **Android (Automatic):** `ulaq` enables FID mode **by default** via Android manifest merge (`firebase_messaging_installation_id_enabled = true`) — no manual `AndroidManifest.xml` change is needed.
+- **iOS (Manual `Info.plist` step required):** Apple packages cannot merge keys into your host app's `Info.plist`. Add the following key to `ios/Runner/Info.plist` to enable FID mode on iOS:
+
+```xml
+<key>FirebaseMessagingInstallationIdEnabled</key>
+<true/>
+```
+
+> **Legacy migration compatibility:**
+> - On **iOS**, if `FirebaseMessagingInstallationIdEnabled` is omitted, `Ulaq.init()` automatically falls back to legacy FCM tokens (`getToken` / `onTokenRefresh`) during Google's migration window.
+> - On **Android**, if your app needs to stay on legacy FCM tokens temporarily, opt out in `android/app/src/main/AndroidManifest.xml`:
+>
+> ```xml
+> <meta-data
+>     android:name="firebase_messaging_installation_id_enabled"
+>     android:value="false"
+>     tools:replace="android:value" />
+> ```
+
+---
+
 ## Quickstart
 
-### 1. Initialize & Sync FCM Token
+### 1. Initialize & Sync Registration
 
 Find your **Project ID (PID)** under *Settings* and your **Stats Key** under *Keys → Stats Keys* in [ulaq.io](https://ulaq.io).
 
 ```dart
-import 'dart:async';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
@@ -59,30 +93,23 @@ import 'package:ulaq/ulaq.dart';
 Future<void> initPush() async {
   await Firebase.initializeApp();
 
-  // 1. Initialize Ulaq SDK (collects device metadata natively, posts /hi,
-  //    and attaches foreground + tap receipt listeners automatically)
+  // 1. Request notification permission (required on iOS & Android 13+)
+  await FirebaseMessaging.instance.requestPermission();
+
+  // 2. Initialize Ulaq SDK (detects FID vs legacy mode, collects device
+  //    metadata natively, posts /hi, and attaches receipt + registration listeners)
   await Ulaq.init(
     projectId: 'YOUR_PROJECT_ID',
     statsKey: 'YOUR_STATS_KEY',
     isTestDevice: kDebugMode,
   );
 
-  // 2. Request notification permission (required on iOS & Android 13+)
-  await FirebaseMessaging.instance.requestPermission();
-
-  // 3. Sync current FCM token & subscribe to refresh events
-  final token = await FirebaseMessaging.instance.getToken();
-  if (token != null) {
-    unawaited(Ulaq.syncToken(token: token));
-  }
-  FirebaseMessaging.instance.onTokenRefresh.listen((newToken) {
-    unawaited(Ulaq.syncToken(token: newToken));
-  });
-
-  // 4. Subscribe to topics via FCM
+  // 3. Subscribe to topics via FCM
   await FirebaseMessaging.instance.subscribeToTopic('news');
 }
 ```
+
+> **Deferred permission:** If you request notification permission after `Ulaq.init()`, call `await Ulaq.syncRegistration()` once granted (triggers `register()` in FID mode or fetches the token in legacy mode).
 
 ### 2. Multi-Device User Targeting (`userId`)
 
@@ -93,6 +120,8 @@ await Ulaq.identify('user_42');
 // Unlink on user sign-out — stops personal userId pushes while keeping clientId/topics
 await Ulaq.logout();
 ```
+
+You can also pass `userId` directly to `Ulaq.init(...)` if the user is already signed in at startup.
 
 ### 3. Device Inbox (Last 7 Days)
 
@@ -118,12 +147,12 @@ unawaited(Ulaq.receipt(nid: nid, status: NotificationStatus.opened));
 Without a Notification Service Extension, iOS still reports **opened** and **foreground delivered** receipts automatically. To also count **delivered** while the app is terminated:
 
 1. In Xcode, add the **App Groups** capability to **both** `Runner` and your Notification Service Extension target using the exact identifier **`group.<mainBundleId>`** (e.g. `com.example.app` → `group.com.example.app`).
-2. Add **`UlaqCore`** to your Notification Service Extension target via **Swift Package Manager** (`https://github.com/ulaqio/ulaq.ios`, version `1.0.0`), or for legacy CocoaPods in `ios/Podfile`:
+2. Add **`UlaqCore`** to your Notification Service Extension target via **Swift Package Manager** (`https://github.com/ulaqio/ulaq.ios`, version `1.1.0`), or for legacy CocoaPods in `ios/Podfile`:
 
 ```ruby
 target 'NotificationService' do
   use_frameworks!
-  pod 'UlaqCore', :git => 'https://github.com/ulaqio/ulaq.ios.git', :tag => '1.0.0'
+  pod 'UlaqCore', :git => 'https://github.com/ulaqio/ulaq.ios.git', :tag => '1.1.0'
 end
 ```
 
@@ -152,17 +181,36 @@ final class NotificationService: UNNotificationServiceExtension {
 
 ## API Reference
 
-| Method | Description |
+| Member | Description |
 |---|---|
-| `Ulaq.init(projectId:, statsKey:, ...)` | Initializes native SDK, posts `/hi`, attaches FCM listeners. |
-| `Ulaq.syncToken({token})` | Syncs current or provided FCM token with Ulaq. |
-| `Ulaq.identify(userId)` | Binds this device to `userId` (1..128 chars) for multi-device fan-out. |
-| `Ulaq.logout()` | Unlinks the bound `userId` from this device. |
+| `Ulaq.init({required projectId, required statsKey, isTestDevice, userId, enableLogs, sendBaseUrl, useFid})` | Persists credentials natively, detects FID vs legacy mode, posts `/hi`, and attaches receipt & registration listeners. |
+| `Ulaq.syncRegistration({fid, token})` | Syncs an explicit FID/legacy token or auto-resolves via `register()` (FID mode) / legacy token. |
+| `Ulaq.syncFid({fid})` | Syncs an explicit Firebase Installation ID or calls `FirebaseMessaging.instance.register()`. |
+| `Ulaq.unregister()` | Calls `FirebaseMessaging.instance.unregister()` and clears cached registration state. |
+| `Ulaq.hello({fid, token})` | Posts device hello (`/hi`) with current metadata and optional FID / legacy token. |
+| `Ulaq.syncToken({token})` *(deprecated)* | Legacy alias for `Ulaq.syncRegistration()` kept for FCM token migration compatibility. |
+| `Ulaq.identify(userId)` | Binds this device to `userId` (1..128 chars) for multi-device fan-out and syncs `/hi`. |
+| `Ulaq.logout()` | Unlinks the bound `userId` from this device and syncs `/hi`. |
 | `Ulaq.inbox()` | Returns `List<InboxItem>` delivered to this install over the last 7 days. |
-| `Ulaq.receipt(nid:, status:)` | Sends `NotificationStatus.delivered` (`1`) or `NotificationStatus.opened` (`2`). |
-| `Ulaq.setTestDevice(enabled:)` | Toggles QA test-device grouping in Ulaq Console. |
-| `Ulaq.getClientId()` | Returns the persistent lowercase install UUID. |
-| `Ulaq.getUserId()` | Returns the currently bound `userId`, or `null`. |
+| `Ulaq.receipt({required nid, required status})` | Sends `NotificationStatus.delivered` (`1`) or `NotificationStatus.opened` (`2`). |
+| `Ulaq.setTestDevice({required enabled})` | Toggles QA test-device grouping in Ulaq Console and syncs `/hi`. |
+| `Ulaq.onBackgroundMessage(message)` | Optional Dart fallback for reporting `delivered` inside `FirebaseMessaging.onBackgroundMessage`. |
+| `Ulaq.attach()` | Attaches FCM listeners manually (called automatically by `Ulaq.init()`). |
+| `Ulaq.isFid(value)` | Returns `true` when `value` matches the 22-character Firebase Installation ID format. |
+| `Ulaq.getClientId()` / `Ulaq.clientId` | Retrieves persistent lowercase install UUID (async from native / sync cached after `init`). |
+| `Ulaq.getUserId()` / `Ulaq.userId` | Retrieves currently bound `userId`, or `null` (async from native / sync cached). |
+| `Ulaq.fid` / `Ulaq.registrationId` | Cached FID / latest active push registration identifier in this isolate. |
+| `Ulaq.isInitialized` / `Ulaq.isTestDevice` / `Ulaq.isFidEnabled` | Synchronous state getters for this isolate. |
+
+---
+
+## Debugging
+
+Verbose logging defaults to `kDebugMode` and can be overridden via `Ulaq.init(..., enableLogs: true)`. On Android, filter logs with:
+
+```bash
+adb logcat -s Ulaq
+```
 
 ---
 

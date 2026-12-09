@@ -94,6 +94,12 @@ public class UlaqPlugin: NSObject, FlutterPlugin {
     case "isInitialized":
       result(UlaqConfig.isReady())
 
+    case "isFidEnabled":
+      let enabled = Bundle.main.object(
+        forInfoDictionaryKey: "FirebaseMessagingInstallationIdEnabled"
+      ) as? Bool ?? false
+      result(enabled)
+
     default:
       result(FlutterMethodNotImplemented)
     }

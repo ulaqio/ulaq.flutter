@@ -45,6 +45,7 @@ public enum UlaqConfig {
   public static let isTestDeviceKey = "ulaq.is_test_device"
   public static let userIdKey = "ulaq.user_id"
   public static let userIdClearedKey = "ulaq.user_id_cleared"
+  public static let registrationKey = "ulaq.registration"
   public static let enableLogsKey = "ulaq.enable_logs"
   public static let helloHashKey = "ulaq.hello_hash"
   public static let helloSentAtKey = "ulaq.hello_sent_at"
@@ -53,7 +54,7 @@ public enum UlaqConfig {
   public static let defaultBaseUrl = "https://stats.ulaq.io"
 
   /// SDK version (keep aligned with VERSION).
-  public static let sdkVersion = "1.0.0"
+  public static let sdkVersion = "1.1.0"
 
   public static func defaults() -> UserDefaults {
     guard let suiteName = resolveAppGroupId(),
@@ -162,6 +163,19 @@ public enum UlaqConfig {
 
   public static func isUserIdCleared() -> Bool {
     defaults().bool(forKey: userIdClearedKey)
+  }
+
+  public static func setRegistration(_ value: String) {
+    guard let clean = trimmed(value) else { return }
+    defaults().set(clean, forKey: registrationKey)
+  }
+
+  public static func clearRegistration() {
+    defaults().removeObject(forKey: registrationKey)
+  }
+
+  public static func registration() -> String? {
+    trimmed(defaults().string(forKey: registrationKey))
   }
 
   public static func setEnableLogs(_ enabled: Bool) {

@@ -1,5 +1,5 @@
 group = "io.ulaq.flutter"
-version = "1.0.0"
+version = "1.1.0"
 
 buildscript {
     repositories {
@@ -46,5 +46,5 @@ kotlin {
 }
 
 dependencies {
-    implementation("io.ulaq:ulaq-android:1.0.0")
+    implementation("io.ulaq:ulaq-android:1.1.0")
 }

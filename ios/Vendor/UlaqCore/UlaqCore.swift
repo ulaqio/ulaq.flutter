@@ -25,9 +25,79 @@ import Foundation
     }
     UlaqConfig.setEnableLogs(enableLogs)
     let id = UlaqConfig.resolveClientId()
+    if !UlaqClient.isFidEnabled() {
+      UlaqLog.w("FID mode is not enabled in Info.plist (add FirebaseMessagingInstallationIdEnabled = YES); falling back to legacy FCM token mode.")
+    }
     UlaqLog.d("configure ok projectId=\(pid) clientId=\(id) isTestDevice=\(isTestDevice)")
-    UlaqClient.hello(token: token, isTestDevice: isTestDevice, userId: userId)
+    UlaqClient.hello(fid: nil, token: token, isTestDevice: isTestDevice, userId: userId)
     return id
+  }
+
+  /// Configures the SDK using a Firebase Installation ID (FID).
+  @discardableResult
+  public static func configure(
+    projectId: String,
+    statsKey: String,
+    isTestDevice: Bool = false,
+    userId: String? = nil,
+    enableLogs: Bool = false,
+    fid: String?
+  ) -> String {
+    let pid = projectId.trimmingCharacters(in: .whitespacesAndNewlines)
+    let key = statsKey.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !pid.isEmpty, !key.isEmpty else {
+      UlaqLog.w("configure skip: projectId and statsKey required")
+      return ""
+    }
+
+    UlaqConfig.save(projectId: pid, statsKey: key)
+    UlaqConfig.setTestDevice(isTestDevice)
+    if let uid = userId?.trimmingCharacters(in: .whitespacesAndNewlines), !uid.isEmpty {
+      UlaqConfig.setUserId(uid)
+    }
+    UlaqConfig.setEnableLogs(enableLogs)
+    let id = UlaqConfig.resolveClientId()
+    if !UlaqClient.isFidEnabled() {
+      UlaqLog.w("FID mode is not enabled in Info.plist (add FirebaseMessagingInstallationIdEnabled = YES); falling back to legacy FCM token mode.")
+    }
+    UlaqLog.d("configure ok projectId=\(pid) clientId=\(id) isTestDevice=\(isTestDevice)")
+    UlaqClient.hello(fid: fid, isTestDevice: isTestDevice, userId: userId)
+    return id
+  }
+
+  /// Syncs a Firebase Installation ID (FID) with Ulaq via `/hi`.
+  @objc public static func syncFid(_ fid: String) {
+    UlaqClient.syncFid(fid)
+  }
+
+  /// Syncs either a Firebase Installation ID (FID) or a legacy FCM registration
+  /// token with Ulaq via `/hi`.
+  @objc public static func syncRegistration(_ registration: String) {
+    if UlaqClient.isFid(registration) {
+      UlaqClient.hello(fid: registration)
+    } else {
+      UlaqClient.hello(token: registration)
+    }
+  }
+
+  /// Syncs a legacy FCM registration token with Ulaq via `/hi`.
+  @available(
+    *,
+    deprecated,
+    message: "Use syncFid(_:) or syncRegistration(_:) instead. Kept for legacy FCM token migration compatibility."
+  )
+  @objc public static func syncToken(_ token: String) {
+    UlaqClient.hello(token: token)
+  }
+
+  /// True when `value` matches the 22-character Firebase Installation ID format.
+  @objc public static func isFid(_ value: String) -> Bool {
+    UlaqClient.isFid(value)
+  }
+
+  /// True when `FirebaseMessagingInstallationIdEnabled` is `YES` in `Info.plist`.
+  @objc public static func isFidEnabled() -> Bool {
+    UlaqClient.isFidEnabled()
   }
 
   @objc public static func identify(_ userId: String) {

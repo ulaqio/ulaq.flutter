@@ -22,19 +22,28 @@ abstract final class Ulaq {
   /// Default send API host for [inbox].
   static const defaultSendBaseUrl = 'https://send.ulaq.io';
 
+  /// Official Firebase Installations Service (FIS) FID shape: 22-character
+  /// unpadded URL-safe Base64 starting with `c`, `d`, `e`, or `f`.
+  static final RegExp fidPattern = RegExp(r'^[cdef][A-Za-z0-9_-]{21}$');
+
   static const _channel = MethodChannel('ulaq');
 
   static String? _clientId;
   static String? _projectId;
   static String? _statsKey;
   static String? _userId;
+  static String? _fid;
+  static String? _registrationId;
   static String _sendBaseUrl = defaultSendBaseUrl;
   static bool _isTestDevice = false;
+  static bool _fidEnabled = false;
   static bool _attached = false;
   static bool _initialized = false;
 
   static StreamSubscription<RemoteMessage>? _onMessageSub;
   static StreamSubscription<RemoteMessage>? _onMessageOpenedSub;
+  static StreamSubscription<String>? _onRegisteredSub;
+  static StreamSubscription<String>? _onUnregisteredSub;
   static StreamSubscription<String>? _onTokenRefreshSub;
 
   /// Non-error diagnostics. Defaults to [kDebugMode]; set via [init].
@@ -54,27 +63,47 @@ abstract final class Ulaq {
   /// True when this install is marked as a QA/test device.
   static bool get isTestDevice => _isTestDevice;
 
+  /// True when Firebase Installation ID (FID) registration mode is active.
+  static bool get isFidEnabled => _fidEnabled;
+
   /// Stable install id cached from native storage after [init].
   static String? get clientId => _clientId;
 
   /// Bound application user id cached in this isolate, or null when logged out.
   static String? get userId => _userId;
 
+  /// Latest Firebase Installation ID (FID) synced in this isolate, or null.
+  static String? get fid => _fid;
+
+  /// Latest active push registration identifier (FID or legacy FCM token)
+  /// synced in this isolate, or null.
+  static String? get registrationId => _registrationId;
+
+  /// True when [value] matches the Firebase Installation ID (FID) format.
+  static bool isFid(String value) => fidPattern.hasMatch(value.trim());
+
   /// Resets in-memory state and cancels stream subscriptions in unit tests.
   @visibleForTesting
   static Future<void> resetForTesting() async {
     await _onMessageSub?.cancel();
     await _onMessageOpenedSub?.cancel();
+    await _onRegisteredSub?.cancel();
+    await _onUnregisteredSub?.cancel();
     await _onTokenRefreshSub?.cancel();
     _onMessageSub = null;
     _onMessageOpenedSub = null;
+    _onRegisteredSub = null;
+    _onUnregisteredSub = null;
     _onTokenRefreshSub = null;
     _clientId = null;
     _projectId = null;
     _statsKey = null;
     _userId = null;
+    _fid = null;
+    _registrationId = null;
     _sendBaseUrl = defaultSendBaseUrl;
     _isTestDevice = false;
+    _fidEnabled = false;
     _attached = false;
     _initialized = false;
     _logsEnabled = kDebugMode;
@@ -102,7 +131,17 @@ abstract final class Ulaq {
   }
 
   /// Persists credentials into native storage, posts device hello, and
-  /// attaches foreground / tap listeners.
+  /// attaches foreground / tap / registration listeners.
+  ///
+  /// When [useFid] is omitted, Ulaq automatically detects whether Firebase
+  /// Installation ID (FID) registration is enabled in `AndroidManifest.xml`
+  /// (`firebase_messaging_installation_id_enabled`) or `Info.plist`
+  /// (`FirebaseMessagingInstallationIdEnabled`).
+  ///
+  /// - In **FID mode**, Ulaq subscribes to `onRegistered` / `onUnregistered`
+  ///   and invokes `FirebaseMessaging.instance.register()`.
+  /// - In **legacy mode**, Ulaq continues using `getToken()` and
+  ///   `onTokenRefresh` during Google's migration window.
   static Future<void> init({
     required String projectId,
     required String statsKey,
@@ -110,6 +149,7 @@ abstract final class Ulaq {
     String? userId,
     bool? enableLogs,
     String? sendBaseUrl,
+    bool? useFid,
   }) async {
     _logsEnabled = enableLogs ?? kDebugMode;
 
@@ -150,7 +190,18 @@ abstract final class Ulaq {
       return;
     }
 
-    _log('init start projectId=$pid isTestDevice=$isTestDevice');
+    _fidEnabled = useFid ?? await _detectNativeFidEnabled();
+    if (useFid == null && !_fidEnabled && _platform() == 'ios') {
+      _log(
+        'FID mode is not enabled in ios/Runner/Info.plist '
+        '(add FirebaseMessagingInstallationIdEnabled=true). '
+        'Falling back to legacy FCM token mode.',
+      );
+    }
+    _log(
+      'init start projectId=$pid isTestDevice=$isTestDevice '
+      'fidMode=$_fidEnabled',
+    );
 
     final args = await _helloArgs(
       projectId: pid,
@@ -159,6 +210,7 @@ abstract final class Ulaq {
       userId: trimmedUserId != null && trimmedUserId.isNotEmpty
           ? trimmedUserId
           : null,
+      resolveLegacyToken: !_fidEnabled && !skipFirebaseAttachForTesting,
     );
     args['enableLogs'] = _logsEnabled;
 
@@ -168,6 +220,9 @@ abstract final class Ulaq {
     _log('init ok clientId=$_clientId');
     if (!skipFirebaseAttachForTesting) {
       attach();
+      if (_fidEnabled) {
+        unawaited(_registerFid());
+      }
     }
   }
 
@@ -311,7 +366,9 @@ abstract final class Ulaq {
     return const [];
   }
 
-  /// Attaches foreground delivered and notification-open listeners.
+  /// Attaches foreground delivered, notification-open, and registration
+  /// listeners (`onRegistered` / `onUnregistered`, plus `onTokenRefresh` when
+  /// running in legacy token mode).
   static void attach() {
     if (!_initialized) {
       throw StateError('Call Ulaq.init before attach');
@@ -323,7 +380,7 @@ abstract final class Ulaq {
     }
 
     _attached = true;
-    _log('attach listeners');
+    _log('attach listeners fidMode=$_fidEnabled');
 
     if (_platform() != 'android') {
       _onMessageSub = FirebaseMessaging.onMessage.listen(
@@ -345,15 +402,39 @@ abstract final class Ulaq {
       onError: (Object error) => _logError('onMessageOpenedApp error: $error'),
     );
 
-    // Keep using onTokenRefresh for firebase_messaging 15–17 compatibility.
-    // ignore: deprecated_member_use
-    _onTokenRefreshSub = FirebaseMessaging.instance.onTokenRefresh.listen(
-      (token) {
-        _log('onTokenRefresh');
-        unawaited(syncToken(token: token));
+    _onRegisteredSub = FirebaseMessaging.instance.onRegistered.listen(
+      (installationId) {
+        _log('onRegistered');
+        unawaited(syncFid(fid: installationId));
       },
-      onError: (Object error) => _logError('onTokenRefresh error: $error'),
+      onError: (Object error) => _logError('onRegistered error: $error'),
     );
+
+    _onUnregisteredSub = FirebaseMessaging.instance.onUnregistered.listen(
+      (installationId) {
+        final trimmed = installationId.trim();
+        _log('onUnregistered');
+        if (_fid == trimmed) {
+          _fid = null;
+        }
+        if (_registrationId == trimmed) {
+          _registrationId = null;
+        }
+      },
+      onError: (Object error) => _logError('onUnregistered error: $error'),
+    );
+
+    if (!_fidEnabled) {
+      // Legacy FCM token migration support while FID mode is disabled.
+      // ignore: deprecated_member_use
+      _onTokenRefreshSub = FirebaseMessaging.instance.onTokenRefresh.listen(
+        (token) {
+          _log('onTokenRefresh');
+          unawaited(syncRegistration(token: token));
+        },
+        onError: (Object error) => _logError('onTokenRefresh error: $error'),
+      );
+    }
 
     unawaited(_openFromTerminated());
   }
@@ -380,31 +461,133 @@ abstract final class Ulaq {
   }
 
   /// Posts device hello via native HTTP.
-  static Future<void> hello({String? token}) async {
+  ///
+  /// Pass [fid] (recommended) or legacy [token] to update the device's FCM
+  /// direct-send registration on Ulaq.
+  static Future<void> hello({
+    String? fid,
+    @Deprecated(
+      'Use fid instead when Firebase Installation ID (FID) mode is enabled.',
+    )
+    String? token,
+  }) async {
     if (_platform() == null) {
       _log('hello skip: unsupported platform');
       return;
     }
 
-    final args = await _helloArgs(token: token, isTestDevice: _isTestDevice);
-    _log('hello invoke token=${args['token'] != null}');
+    final explicit = _trimmedNonEmpty(fid) ?? _trimmedNonEmpty(token);
+    if (explicit != null) {
+      _rememberRegistration(explicit, forceFid: fid != null);
+    }
+
+    final args = await _helloArgs(
+      registration: explicit ?? _registrationId,
+      isTestDevice: _isTestDevice,
+      resolveLegacyToken:
+          explicit == null && !_fidEnabled && !skipFirebaseAttachForTesting,
+    );
+    _log('hello invoke registration=${args['token'] != null}');
     await _channel.invokeMethod<void>('hello', args);
   }
 
-  /// Syncs the FCM registration token via [hello].
-  static Future<void> syncToken({String? token}) async {
-    final trimmed = token?.trim();
-    final value = (trimmed != null && trimmed.isNotEmpty)
-        ? trimmed
-        : await _fcmToken();
-
-    if (value == null || value.isEmpty) {
-      _log('syncToken skip: empty token');
+  /// Syncs the device's Firebase registration identifier (FID or legacy FCM
+  /// token) with Ulaq.
+  ///
+  /// - Pass [fid] to sync a Firebase Installation ID directly.
+  /// - Pass [token] (legacy) to sync a classic FCM registration token directly.
+  /// - Omit both to auto-resolve based on the active Firebase mode: invokes
+  ///   `FirebaseMessaging.instance.register()` in FID mode (delivering the FID
+  ///   via `onRegistered`), or fetches the legacy FCM token when FID mode is
+  ///   not enabled.
+  static Future<void> syncRegistration({
+    String? fid,
+    @Deprecated(
+      'Use fid or omit arguments to auto-resolve via FID mode.',
+    )
+    String? token,
+  }) async {
+    final explicitFid = _trimmedNonEmpty(fid);
+    if (explicitFid != null) {
+      _log('syncRegistration (fid)');
+      await hello(fid: explicitFid);
       return;
     }
 
-    _log('syncToken');
-    await hello(token: value);
+    final explicitToken = _trimmedNonEmpty(token);
+    if (explicitToken != null) {
+      _log('syncRegistration (explicit)');
+      if (isFid(explicitToken)) {
+        await hello(fid: explicitToken);
+      } else {
+        // ignore: deprecated_member_use_from_same_package
+        await hello(token: explicitToken);
+      }
+      return;
+    }
+
+    if (_fidEnabled) {
+      _log('syncRegistration -> register()');
+      await _registerFid();
+      return;
+    }
+
+    final legacyToken = await _fcmToken();
+    if (legacyToken == null || legacyToken.isEmpty) {
+      _log('syncRegistration skip: empty token');
+      return;
+    }
+
+    _log('syncRegistration (legacy token)');
+    // ignore: deprecated_member_use_from_same_package
+    await hello(token: legacyToken);
+  }
+
+  /// Syncs a Firebase Installation ID (FID) with Ulaq.
+  ///
+  /// When [fid] is omitted, triggers `FirebaseMessaging.instance.register()`
+  /// so Firebase emits the active FID on `onRegistered`.
+  static Future<void> syncFid({String? fid}) async {
+    final trimmed = _trimmedNonEmpty(fid);
+    if (trimmed != null) {
+      await hello(fid: trimmed);
+      return;
+    }
+    await _registerFid();
+  }
+
+  /// Unregisters this app instance from Firebase Cloud Messaging (FID mode)
+  /// and clears cached registration state in this isolate.
+  static Future<void> unregister() async {
+    _fid = null;
+    _registrationId = null;
+    if (skipFirebaseAttachForTesting) {
+      return;
+    }
+    try {
+      if (!await FirebaseMessaging.instance.isSupported()) {
+        _log('unregister skip: unsupported');
+        return;
+      }
+      await FirebaseMessaging.instance.unregister();
+    } on Object catch (error) {
+      _logError('unregister error: $error');
+    }
+  }
+
+  /// Syncs the FCM registration token via [hello].
+  ///
+  /// Deprecated: Firebase Messaging 17 replaced registration tokens with
+  /// Firebase Installation IDs (FIDs). Use [syncRegistration] or [syncFid]
+  /// instead. Kept for migration compatibility during Google's transition
+  /// window (accepts both legacy FCM tokens and FIDs).
+  @Deprecated(
+    'Use syncRegistration() or syncFid() instead. '
+    'Kept for legacy FCM token migration compatibility.',
+  )
+  static Future<void> syncToken({String? token}) {
+    // ignore: deprecated_member_use_from_same_package
+    return syncRegistration(token: token);
   }
 
   /// Posts one delivery or open receipt via native HTTP.
@@ -450,14 +633,21 @@ abstract final class Ulaq {
   static Future<Map<String, Object?>> _helloArgs({
     String? projectId,
     String? statsKey,
-    String? token,
+    String? registration,
     bool? isTestDevice,
     String? userId,
+    bool resolveLegacyToken = false,
   }) async {
-    final resolvedToken = token ?? await _fcmToken();
+    final resolvedRegistration =
+        registration ?? (resolveLegacyToken ? await _fcmToken() : null);
+
+    if (resolvedRegistration != null) {
+      _rememberRegistration(resolvedRegistration);
+    }
 
     _log(
-      'helloArgs token=${resolvedToken != null} isTestDevice=$isTestDevice',
+      'helloArgs registration=${resolvedRegistration != null} '
+      'isTestDevice=$isTestDevice',
     );
 
     return <String, Object?>{
@@ -467,8 +657,47 @@ abstract final class Ulaq {
       'debugMode': kDebugMode,
       if (isTestDevice != null) 'isTestDevice': isTestDevice,
       if (userId != null) 'userId': userId,
-      if (resolvedToken != null) 'token': resolvedToken,
+      if (resolvedRegistration != null) 'token': resolvedRegistration,
     };
+  }
+
+  static void _rememberRegistration(String value, {bool forceFid = false}) {
+    _registrationId = value;
+    if (forceFid || isFid(value)) {
+      _fid = value;
+    }
+  }
+
+  static String? _trimmedNonEmpty(String? value) {
+    final trimmed = value?.trim();
+    return (trimmed != null && trimmed.isNotEmpty) ? trimmed : null;
+  }
+
+  static Future<bool> _detectNativeFidEnabled() async {
+    try {
+      final enabled = await _channel.invokeMethod<bool>('isFidEnabled');
+      return enabled ?? false;
+    } on MissingPluginException {
+      return false;
+    } on Object catch (error) {
+      _logError('isFidEnabled error: $error');
+      return false;
+    }
+  }
+
+  static Future<void> _registerFid() async {
+    if (skipFirebaseAttachForTesting) {
+      return;
+    }
+    try {
+      if (!await FirebaseMessaging.instance.isSupported()) {
+        _log('registerFid skip: unsupported');
+        return;
+      }
+      await FirebaseMessaging.instance.register();
+    } on Object catch (error) {
+      _logError('registerFid error: $error');
+    }
   }
 
   static Future<String?> _fcmToken() async {
@@ -478,7 +707,7 @@ abstract final class Ulaq {
         return null;
       }
 
-      // Keep using getToken for firebase_messaging 15–17 compatibility.
+      // Legacy migration fallback when FID mode is disabled.
       // ignore: deprecated_member_use
       final token = await FirebaseMessaging.instance.getToken();
       if (token == null || token.trim().isEmpty) {
