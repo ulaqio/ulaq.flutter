@@ -23,8 +23,11 @@ abstract final class Ulaq {
   static const defaultSendBaseUrl = 'https://send.ulaq.io';
 
   /// Official Firebase Installations Service (FIS) FID shape: 22-character
-  /// unpadded URL-safe Base64 starting with `c`, `d`, `e`, or `f`.
-  static final RegExp fidPattern = RegExp(r'^[cdef][A-Za-z0-9_-]{21}$');
+  /// unpadded URL-safe Base64 starting with `c`, `d`, `e`, or `f`, or legacy
+  /// 11-character unpadded URL-safe Base64 migrated from Android Instance ID.
+  static final RegExp fidPattern = RegExp(
+    r'^(?:[A-Za-z0-9_-]{11}|[cdef][A-Za-z0-9_-]{21})$',
+  );
 
   static const _channel = MethodChannel('ulaq');
 

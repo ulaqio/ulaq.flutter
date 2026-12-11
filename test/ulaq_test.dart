@@ -127,8 +127,9 @@ void main() {
     const validFid = 'dK3x9aB2cE4fG5hI6jK7lM';
     final validLegacyToken = 'dK3x9aB2cE4fG5hI6jK7lM:APA91b${'x' * 120}';
 
-    test('Ulaq.isFid distinguishes 22-char FIS FIDs from legacy tokens', () {
+    test('Ulaq.isFid distinguishes 22-char and 11-char FIS FIDs from legacy tokens', () {
       expect(Ulaq.isFid(validFid), isTrue);
+      expect(Ulaq.isFid('cqQdF_tJux8'), isTrue);
       expect(Ulaq.isFid(validLegacyToken), isFalse);
       expect(Ulaq.isFid('short-random-token-123'), isFalse);
     });

@@ -95,15 +95,18 @@ public enum UlaqClient {
     UlaqConfig.userId()
   }
 
-  /// True when `value` matches the 22-character Firebase Installation ID (FID)
-  /// format (`^[cdef][A-Za-z0-9_-]{21}$`).
+  /// True when `value` matches the 22-character or legacy 11-character
+  /// Firebase Installation ID (FID) format
+  /// (`^(?:[A-Za-z0-9_-]{11}|[cdef][A-Za-z0-9_-]{21})$`).
   public static func isFid(_ value: String) -> Bool {
     let s = value.trimmingCharacters(in: .whitespacesAndNewlines)
     let bytes = Array(s.utf8)
-    guard bytes.count == 22 else { return false }
-    let first = bytes[0]
-    guard first == 99 || first == 100 || first == 101 || first == 102 else { return false }
-    for b in bytes.dropFirst() {
+    guard bytes.count == 22 || bytes.count == 11 else { return false }
+    if bytes.count == 22 {
+      let first = bytes[0]
+      guard first == 99 || first == 100 || first == 101 || first == 102 else { return false }
+    }
+    for b in bytes {
       let ok =
         (b >= 65 && b <= 90) ||
         (b >= 97 && b <= 122) ||
