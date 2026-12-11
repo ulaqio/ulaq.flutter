@@ -54,7 +54,7 @@ public enum UlaqConfig {
   public static let defaultBaseUrl = "https://stats.ulaq.io"
 
   /// SDK version (keep aligned with VERSION).
-  public static let sdkVersion = "1.1.0"
+  public static let sdkVersion = "1.1.1"
 
   public static func defaults() -> UserDefaults {
     guard let suiteName = resolveAppGroupId(),

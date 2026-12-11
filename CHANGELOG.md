@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.1
+
+- Accepted 11-character legacy Android Firebase Instance IDs alongside 22-character FIDs in `Ulaq.isFid()` and native bridges (`io.ulaq:ulaq-android:1.1.1` / `UlaqCore 1.1.1`).
+
 ## 1.1.0
 
 - Upgraded `firebase_messaging` requirement to `>=17.0.0 <18.0.0` with full **Firebase Installation ID (FID)** registration support (`register()`, `unregister()`, `onRegistered`, `onUnregistered`).
