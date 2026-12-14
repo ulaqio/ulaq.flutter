@@ -369,9 +369,16 @@ abstract final class Ulaq {
     return const [];
   }
 
-  /// Attaches foreground delivered, notification-open, and registration
+  /// Attaches foreground delivered, warm-start open, and registration
   /// listeners (`onRegistered` / `onUnregistered`, plus `onTokenRefresh` when
   /// running in legacy token mode).
+  ///
+  /// Cold-start opens and local notification taps are intercepted natively
+  /// (`UlaqInitProvider` / `ActivityAware` on Android; `FlutterPlugin`
+  /// application & notification-center lifecycle hooks on iOS) without calling
+  /// `FirebaseMessaging.instance.getInitialMessage()`, so host apps keep full
+  /// control of initial deep-link navigation regardless of call order. Native
+  /// `UlaqClient` deduplicates receipts across all hooks within a 48h window.
   static void attach() {
     if (!_initialized) {
       throw StateError('Call Ulaq.init before attach');
@@ -437,22 +444,6 @@ abstract final class Ulaq {
         },
         onError: (Object error) => _logError('onTokenRefresh error: $error'),
       );
-    }
-
-    unawaited(_openFromTerminated());
-  }
-
-  static Future<void> _openFromTerminated() async {
-    try {
-      final initial = await FirebaseMessaging.instance.getInitialMessage();
-      if (initial != null) {
-        _log('getInitialMessage data=${initial.data}');
-        await _receiptFromMessage(initial, UlaqNotificationStatus.opened);
-      } else {
-        _log('getInitialMessage null');
-      }
-    } on Object catch (error) {
-      _logError('getInitialMessage error: $error');
     }
   }
 

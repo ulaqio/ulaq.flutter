@@ -1,7 +1,33 @@
 import Foundation
+#if canImport(UserNotifications)
+import UserNotifications
+#endif
 
 /// Public entry for native iOS hosts and Notification Service Extensions.
 @objc public class UlaqCore: NSObject {
+  private static let launchObserverLock = NSLock()
+  private static var launchObserverInstalled = false
+
+  /// Observes `UIApplicationDidFinishLaunchingNotification` (Foundation-only,
+  /// zero UIKit dependency) to capture cold-start remote notification opens
+  /// automatically when `configure` is called early.
+  private static func installLaunchObserver() {
+    guard Bundle.main.bundleURL.pathExtension != "appex" else { return }
+    launchObserverLock.lock()
+    defer { launchObserverLock.unlock() }
+    guard !launchObserverInstalled else { return }
+    launchObserverInstalled = true
+
+    NotificationCenter.default.addObserver(
+      forName: Notification.Name("UIApplicationDidFinishLaunchingNotification"),
+      object: nil,
+      queue: nil
+    ) { notification in
+      if let remote = notification.userInfo?["UIApplicationLaunchOptionsRemoteNotificationKey"] as? [AnyHashable: Any] {
+        handleOpened(remote)
+      }
+    }
+  }
   @discardableResult
   @objc public static func configure(
     projectId: String,
@@ -18,6 +44,7 @@ import Foundation
       return ""
     }
 
+    installLaunchObserver()
     UlaqConfig.save(projectId: pid, statsKey: key)
     UlaqConfig.setTestDevice(isTestDevice)
     if let uid = userId?.trimmingCharacters(in: .whitespacesAndNewlines), !uid.isEmpty {
@@ -50,6 +77,7 @@ import Foundation
       return ""
     }
 
+    installLaunchObserver()
     UlaqConfig.save(projectId: pid, statsKey: key)
     UlaqConfig.setTestDevice(isTestDevice)
     if let uid = userId?.trimmingCharacters(in: .whitespacesAndNewlines), !uid.isEmpty {
@@ -145,11 +173,30 @@ import Foundation
     completion: (() -> Void)? = nil
   ) {
     UlaqConfig.syncLogging()
-    UlaqLog.d("NSE handleOpened")
+    UlaqLog.d("handleOpened")
     UlaqClient.receipt(
       fromUserInfo: userInfo,
       status: UlaqClient.statusOpened,
       completion: completion
     )
   }
+
+  #if canImport(UserNotifications)
+  /// Posts opened for a user tap on a notification response, explicitly
+  /// ignoring swipe-away dismissals (`UNNotificationDismissActionIdentifier`).
+  @objc public static func handleNotificationResponse(
+    _ response: UNNotificationResponse,
+    completion: (() -> Void)? = nil
+  ) {
+    if response.actionIdentifier == UNNotificationDismissActionIdentifier {
+      UlaqLog.d("handleNotificationResponse skip: dismiss action")
+      completion?()
+      return
+    }
+    handleOpened(
+      response.notification.request.content.userInfo,
+      completion: completion
+    )
+  }
+  #endif
 }

@@ -54,7 +54,7 @@ public enum UlaqConfig {
   public static let defaultBaseUrl = "https://stats.ulaq.io"
 
   /// SDK version (keep aligned with VERSION).
-  public static let sdkVersion = "1.1.1"
+  public static let sdkVersion = "1.2.0"
 
   public static func defaults() -> UserDefaults {
     guard let suiteName = resolveAppGroupId(),
@@ -92,6 +92,7 @@ public enum UlaqConfig {
       enableLogsKey,
       helloHashKey,
       helloSentAtKey,
+      sentReceiptsKey,
     ]
     var changed = false
 
@@ -190,7 +191,9 @@ public enum UlaqConfig {
   }
 
   public static let pendingQueueKey = "ulaq.pending_queue"
+  public static let sentReceiptsKey = "ulaq.sent_receipts"
   private static let maxPending = 200
+  private static let maxSentReceipts = 200
   private static let pendingMaxAge: TimeInterval = 48 * 60 * 60
   private static let pendingLock = NSLock()
 
@@ -266,6 +269,76 @@ public enum UlaqConfig {
       brand: trimmed(store.string(forKey: brandKey)) ?? native.brand,
       model: trimmed(store.string(forKey: modelKey)) ?? native.model
     )
+  }
+
+  /// True when `(nid, status)` was already sent within the 48h dedup window.
+  public static func isReceiptSent(nid: String, status: Int, now: Date = Date()) -> Bool {
+    pendingLock.lock()
+    defer { pendingLock.unlock() }
+    return readSentReceipts(now: now)["\(nid):\(status)"] != nil
+  }
+
+  /// Atomically checks recent sent/queued receipts (48h window) and enqueues
+  /// [item] only if not already recorded. Returns false on duplicate.
+  public static func tryEnqueueReceipt(_ item: UlaqPending, now: Date = Date()) -> Bool {
+    guard item.kind == .receipt, let nid = item.nid else { return false }
+    pendingLock.lock()
+    defer { pendingLock.unlock() }
+    let sent = readSentReceipts(now: now)
+    let receiptKey = "\(nid):\(item.status)"
+    if sent[receiptKey] != nil {
+      return false
+    }
+    let cutoff = now.addingTimeInterval(-pendingMaxAge)
+    let existing = readPending().filter { $0.at > cutoff }
+    if existing.contains(where: { $0.isSame(as: item) }) {
+      return false
+    }
+    var list = existing
+    list.append(item)
+    if list.count > maxPending {
+      list.removeFirst(list.count - maxPending)
+    }
+    writePending(list)
+    UlaqLog.d("enqueued pending \(item.kind.rawValue) total=\(list.count)")
+    return true
+  }
+
+  /// Records a receipt `(nid, status)` as completed so duplicate triggers
+  /// (e.g. cold-start + delegate + manual fallback) do not re-POST within 48h.
+  public static func markReceiptSent(nid: String, status: Int, at: Date = Date()) {
+    pendingLock.lock()
+    defer { pendingLock.unlock() }
+    var sent = readSentReceipts(now: at)
+    sent["\(nid):\(status)"] = at.timeIntervalSince1970
+    if sent.count > maxSentReceipts {
+      let newest = sent.sorted { $0.value > $1.value }.prefix(maxSentReceipts)
+      sent = Dictionary(uniqueKeysWithValues: newest.map { ($0.key, $0.value) })
+    }
+    writeSentReceipts(sent)
+  }
+
+  public static func clearSentReceipts() {
+    pendingLock.lock()
+    defer { pendingLock.unlock() }
+    let store = defaults()
+    store.removeObject(forKey: sentReceiptsKey)
+    store.synchronize()
+  }
+
+  private static func readSentReceipts(now: Date) -> [String: TimeInterval] {
+    guard let data = defaults().data(forKey: sentReceiptsKey),
+          let decoded = try? JSONDecoder().decode([String: TimeInterval].self, from: data) else {
+      return [:]
+    }
+    let cutoff = now.timeIntervalSince1970 - pendingMaxAge
+    return decoded.filter { $0.value > cutoff }
+  }
+
+  private static func writeSentReceipts(_ map: [String: TimeInterval]) {
+    let store = defaults()
+    store.set(try? JSONEncoder().encode(map), forKey: sentReceiptsKey)
+    store.synchronize()
   }
 
   public static func enqueuePending(_ item: UlaqPending) {

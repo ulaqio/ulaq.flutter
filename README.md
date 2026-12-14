@@ -46,7 +46,7 @@ Or in `pubspec.yaml`:
 dependencies:
   firebase_core: ^5.2.0
   firebase_messaging: ^17.1.0
-  ulaq: ^1.1.1
+  ulaq: ^1.2.0
 ```
 
 > **Prerequisite:** Configure Firebase (`google-services.json` and `GoogleService-Info.plist`) for the same Firebase project whose Service Account JSON you uploaded in [ulaq.io](https://ulaq.io).
@@ -132,12 +132,14 @@ for (final item in items) {
 }
 ```
 
-### 4. Manual Open Receipt (Custom Local Notifications)
+### 4. Automatic Open Tracking (No `getInitialMessage()` Conflict)
 
-If you render your own local notification while the app is in the foreground (e.g. via `flutter_local_notifications`), report the opened receipt on tap:
+Cold-start, warm-start, and `flutter_local_notifications` (JSON `payload` with `nid`) taps are tracked automatically by native lifecycle hooks with 48-hour deduplication — without consuming `FirebaseMessaging.instance.getInitialMessage()`, so your router always receives initial notifications regardless of call order.
+
+If you use a custom notification payload format without a JSON `nid`, you can still report manually:
 
 ```dart
-unawaited(Ulaq.receipt(nid: nid, status: NotificationStatus.opened));
+unawaited(Ulaq.receipt(nid: nid, status: UlaqNotificationStatus.opened));
 ```
 
 ---
@@ -147,12 +149,12 @@ unawaited(Ulaq.receipt(nid: nid, status: NotificationStatus.opened));
 Without a Notification Service Extension, iOS still reports **opened** and **foreground delivered** receipts automatically. To also count **delivered** while the app is terminated:
 
 1. In Xcode, add the **App Groups** capability to **both** `Runner` and your Notification Service Extension target using the exact identifier **`group.<mainBundleId>`** (e.g. `com.example.app` → `group.com.example.app`).
-2. Add **`UlaqCore`** to your Notification Service Extension target via **Swift Package Manager** (`https://github.com/ulaqio/ulaq.ios`, version `1.1.1`), or for legacy CocoaPods in `ios/Podfile`:
+2. Add **`UlaqCore`** to your Notification Service Extension target via **Swift Package Manager** (`https://github.com/ulaqio/ulaq.ios`, version `1.2.0`), or for legacy CocoaPods in `ios/Podfile`:
 
 ```ruby
 target 'NotificationService' do
   use_frameworks!
-  pod 'UlaqCore', :git => 'https://github.com/ulaqio/ulaq.ios.git', :tag => '1.1.1'
+  pod 'UlaqCore', :git => 'https://github.com/ulaqio/ulaq.ios.git', :tag => '1.2.0'
 end
 ```
 

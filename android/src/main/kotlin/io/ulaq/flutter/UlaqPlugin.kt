@@ -1,30 +1,72 @@
 package io.ulaq.flutter
 
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import io.flutter.embedding.engine.plugins.FlutterPlugin
+import io.flutter.embedding.engine.plugins.activity.ActivityAware
+import io.flutter.embedding.engine.plugins.activity.ActivityPluginBinding
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import io.flutter.plugin.common.MethodChannel.MethodCallHandler
 import io.flutter.plugin.common.MethodChannel.Result
+import io.flutter.plugin.common.PluginRegistry
 import io.ulaq.sdk.UlaqClient
 
 /// Flutter MethodChannel bridge to the official `io.ulaq:ulaq-android` SDK.
-class UlaqPlugin : FlutterPlugin, MethodCallHandler {
+///
+/// Implements [ActivityAware] and [PluginRegistry.NewIntentListener] to inspect
+/// launch and warm-start intents non-destructively (never mutating the intent
+/// or consuming `getInitialMessage()`).
+class UlaqPlugin :
+  FlutterPlugin,
+  MethodCallHandler,
+  ActivityAware,
+  PluginRegistry.NewIntentListener {
   private lateinit var channel: MethodChannel
   private var context: Context? = null
+  private var activityBinding: ActivityPluginBinding? = null
 
   override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
     context = binding.applicationContext
     channel = MethodChannel(binding.binaryMessenger, "ulaq")
     channel.setMethodCallHandler(this)
     UlaqClient.syncLogging(binding.applicationContext)
+    UlaqClient.attachLifecycle(binding.applicationContext)
   }
 
   override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
     channel.setMethodCallHandler(null)
     context = null
+  }
+
+  override fun onAttachedToActivity(binding: ActivityPluginBinding) {
+    activityBinding = binding
+    binding.addOnNewIntentListener(this)
+    context?.let { UlaqClient.handleNotificationIntent(it, binding.activity.intent) }
+  }
+
+  override fun onDetachedFromActivityForConfigChanges() {
+    activityBinding?.removeOnNewIntentListener(this)
+    activityBinding = null
+  }
+
+  override fun onReattachedToActivityForConfigChanges(binding: ActivityPluginBinding) {
+    activityBinding = binding
+    binding.addOnNewIntentListener(this)
+  }
+
+  override fun onDetachedFromActivity() {
+    activityBinding?.removeOnNewIntentListener(this)
+    activityBinding = null
+  }
+
+  override fun onNewIntent(intent: Intent): Boolean {
+    context?.let { UlaqClient.handleNotificationIntent(it, intent) }
+    // Never consume the intent so firebase_messaging, local notifications,
+    // and host deep-link handlers continue receiving it untouched.
+    return false
   }
 
   override fun onMethodCall(call: MethodCall, result: Result) {

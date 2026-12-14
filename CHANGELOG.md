@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.2.0
+
+- **Zero-boilerplate automatic open tracking (non-destructive):** Removed `FirebaseMessaging.instance.getInitialMessage()` from `Ulaq.attach()` so host apps never lose cold-start deep links regardless of call order.
+- **Native open hooks:** Added `ActivityAware` / `NewIntentListener` (`UlaqClient.handleNotificationIntent` via `io.ulaq:ulaq-android:1.2.0`) on Android and `FlutterPlugin` application, `UISceneDelegate`, and `UNUserNotificationCenterDelegate` hooks (`UlaqCore 1.2.0`) on iOS — automatically tracking cold-start, warm-start, and `flutter_local_notifications` JSON payload taps.
+- **48-hour client-side receipt deduplication:** Native `UlaqClient` deduplicates `delivered` and `opened` receipts across all lifecycle, NSE, and Dart hooks for 48 hours.
+- **Low Power Mode–aware iOS NSE jitter:** Upgraded vendored & SPM `UlaqCore` to `1.2.0` (`0s` jitter in Low Power Mode).
+
 ## 1.1.1
 
 - Accepted 11-character legacy Android Firebase Instance IDs alongside 22-character FIDs in `Ulaq.isFid()` and native bridges (`io.ulaq:ulaq-android:1.1.1` / `UlaqCore 1.1.1`).

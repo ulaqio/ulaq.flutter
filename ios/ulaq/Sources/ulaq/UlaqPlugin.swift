@@ -1,10 +1,16 @@
 import Flutter
 import UIKit
+import UserNotifications
 #if canImport(UlaqCore)
 import UlaqCore
 #endif
 
 /// Flutter MethodChannel bridge to the official `UlaqCore` iOS SDK.
+///
+/// Registers as an application lifecycle delegate to observe cold-start and
+/// warm-start notification opens non-destructively without consuming
+/// `FirebaseMessaging.instance.getInitialMessage()` or taking ownership of
+/// `UNUserNotificationCenterDelegate` completion handlers.
 public class UlaqPlugin: NSObject, FlutterPlugin {
   public static func register(with registrar: FlutterPluginRegistrar) {
     let channel = FlutterMethodChannel(
@@ -13,8 +19,62 @@ public class UlaqPlugin: NSObject, FlutterPlugin {
     )
     let instance = UlaqPlugin()
     registrar.addMethodCallDelegate(instance, channel: channel)
+    registrar.addApplicationDelegate(instance)
+    registerSceneDelegateIfSupported(registrar: registrar, instance: instance)
     UlaqConfig.syncLogging()
     UlaqLog.d("plugin registered")
+  }
+
+  /// Registers `instance` with Flutter's `UISceneDelegate` bridge when running
+  /// on Flutter 3.29+ without breaking compilation on older Flutter versions
+  /// and without calling `perform(_:with:)` on a `void`-returning selector.
+  private static func registerSceneDelegateIfSupported(
+    registrar: FlutterPluginRegistrar,
+    instance: UlaqPlugin
+  ) {
+    guard let obj = registrar as? NSObject else { return }
+    let selector = NSSelectorFromString("addSceneDelegate:")
+    guard obj.responds(to: selector), let imp = obj.method(for: selector) else { return }
+    typealias AddSceneDelegateFn = @convention(c) (AnyObject, Selector, AnyObject) -> Void
+    let fn = unsafeBitCast(imp, to: AddSceneDelegateFn.self)
+    fn(obj, selector, instance)
+  }
+
+  @objc public func application(
+    _ application: UIApplication,
+    didFinishLaunchingWithOptions launchOptions: [AnyHashable: Any] = [:]
+  ) -> Bool {
+    if let remote = launchOptions[UIApplication.LaunchOptionsKey.remoteNotification] as? [AnyHashable: Any] {
+      UlaqCore.handleOpened(remote)
+    }
+    return true
+  }
+
+  @objc(scene:willConnectToSession:options:)
+  public func scene(
+    _ scene: UIScene,
+    willConnectTo session: UISceneSession,
+    options connectionOptions: UIScene.ConnectionOptions?
+  ) -> Bool {
+    if let response = connectionOptions?.notificationResponse {
+      UlaqCore.handleNotificationResponse(response)
+    }
+    // Never consume connectionOptions so firebase_messaging, local
+    // notifications, and host deep-link routing keep receiving it untouched.
+    return false
+  }
+
+  @objc public func userNotificationCenter(
+    _ center: UNUserNotificationCenter,
+    didReceive response: UNNotificationResponse,
+    withCompletionHandler completionHandler: @escaping () -> Void
+  ) {
+    UlaqCore.handleNotificationResponse(response)
+    // Intentionally do NOT call completionHandler():
+    // FlutterPluginAppLifeCycleDelegate fans this callback out to every
+    // registered plugin and firebase_messaging / flutter_local_notifications
+    // own completionHandler() for their notifications. Calling it twice throws
+    // an iOS runtime exception.
   }
 
   public func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {

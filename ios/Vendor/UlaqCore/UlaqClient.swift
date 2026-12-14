@@ -212,14 +212,19 @@ public enum UlaqClient {
 
     let item = UlaqPending(kind: .receipt, nid: trimmedNid, status: status)
 
-    guard UlaqConfig.isReady() else {
-      UlaqLog.w("receipt queued: config not ready nid=\(trimmedNid)")
-      UlaqConfig.enqueuePending(item)
+    guard UlaqConfig.tryEnqueueReceipt(item) else {
+      UlaqLog.d("receipt skip: duplicate nid=\(trimmedNid) status=\(status)")
       completion?()
       return
     }
 
-    submit(item, completion: completion)
+    guard UlaqConfig.isReady() else {
+      UlaqLog.w("receipt queued: config not ready nid=\(trimmedNid)")
+      completion?()
+      return
+    }
+
+    submit(item, completion: completion, alreadyEnqueued: true)
   }
 
   public static func receipt(
@@ -232,12 +237,29 @@ public enum UlaqClient {
     receipt(nid: nid, status: status, completion: completion)
   }
 
-  private static func extractNid(from userInfo: [AnyHashable: Any]) -> String? {
-    if let direct = trimmed(userInfo["nid"] as? String) {
+  /// Extracts a valid `nid` from APNs/FCM `userInfo` (`nid`, `data.nid`, or
+  /// JSON `payload` used by local notification plugins).
+  internal static func extractNid(from userInfo: [AnyHashable: Any]) -> String? {
+    if let direct = trimmed(userInfo["nid"] as? String), isValidNid(direct) {
       return direct
     }
-    if let data = userInfo["data"] as? [AnyHashable: Any] {
-      return trimmed(data["nid"] as? String)
+    if let data = userInfo["data"] as? [AnyHashable: Any],
+       let nested = trimmed(data["nid"] as? String),
+       isValidNid(nested) {
+      return nested
+    }
+    if let payload = trimmed(userInfo["payload"] as? String),
+       payload.hasPrefix("{"),
+       let raw = payload.data(using: .utf8),
+       let json = try? JSONSerialization.jsonObject(with: raw) as? [String: Any] {
+      if let direct = trimmed(json["nid"] as? String), isValidNid(direct) {
+        return direct
+      }
+      if let data = json["data"] as? [String: Any],
+         let nested = trimmed(data["nid"] as? String),
+         isValidNid(nested) {
+        return nested
+      }
     }
     return nil
   }
@@ -273,14 +295,27 @@ public enum UlaqClient {
     return UlaqHmac.sha256Hex(canonical)
   }
 
-  private static func submit(_ item: UlaqPending, completion: (() -> Void)? = nil) {
+  private static func submit(
+    _ item: UlaqPending,
+    completion: (() -> Void)? = nil,
+    alreadyEnqueued: Bool = false
+  ) {
     let shortTimeout = completion != nil
-    if item.kind == .receipt {
+    if item.kind == .receipt && !alreadyEnqueued {
       UlaqConfig.enqueuePending(item)
     }
-    let delay: TimeInterval = (item.kind == .receipt && item.status == statusDelivered)
-      ? Double.random(in: 0...5.0)
-      : 0
+    let delay: TimeInterval
+    if item.kind == .receipt && item.status == statusDelivered {
+      if ProcessInfo.processInfo.isLowPowerModeEnabled {
+        // Under Low Power Mode iOS aggressively caps NSE execution time.
+        delay = 0
+      } else {
+        let maxJitter: TimeInterval = shortTimeout ? 2.0 : 5.0
+        delay = Double.random(in: 0...maxJitter)
+      }
+    } else {
+      delay = 0
+    }
     let key = itemKey(item)
     queue.async {
       var helloHash: String?
@@ -335,12 +370,20 @@ public enum UlaqClient {
   }
 
   private static func send(_ item: UlaqPending, shortTimeout: Bool = false) -> Bool {
+    if item.kind == .receipt,
+       let nid = item.nid,
+       UlaqConfig.isReceiptSent(nid: nid, status: item.status) {
+      UlaqConfig.removePending(item)
+      return true
+    }
     var retryAfter: TimeInterval?
     do {
       try post(item, shortTimeout: shortTimeout)
       UlaqConfig.removePending(item)
       if item.kind == .hello, let hash = helloFingerprint(item) {
         UlaqConfig.recordHelloSent(hash: hash)
+      } else if item.kind == .receipt, let nid = item.nid {
+        UlaqConfig.markReceiptSent(nid: nid, status: item.status)
       }
       attempt = 0
       return true
@@ -349,6 +392,9 @@ public enum UlaqClient {
       let retryable = error.code == 408 || error.code == 429 || error.code >= 500
       if !retryable {
         UlaqConfig.removePending(item)
+        if item.kind == .receipt, let nid = item.nid {
+          UlaqConfig.markReceiptSent(nid: nid, status: item.status)
+        }
         return true
       }
       retryAfter = error.retryAfter
