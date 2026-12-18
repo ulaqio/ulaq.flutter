@@ -18,7 +18,7 @@ class UlaqExampleApp extends StatefulWidget {
 
 class _UlaqExampleAppState extends State<UlaqExampleApp> {
   String _status = 'Not initialized';
-  List<InboxItem> _inbox = const [];
+  List<UlaqInboxItem> _inbox = const [];
 
   Future<void> _initialize() async {
     // In a real app, call `await Firebase.initializeApp();` first.

@@ -7,6 +7,10 @@ import Foundation
 public enum UlaqClient {
   public static let statusDelivered = 1
   public static let statusOpened = 2
+  public static let actionCancel = "cancel"
+  public static let keyAction = "ulaq_action"
+  public static let keyCancelNid = "ulaq_cancel_nid"
+  public static let keyCancelTag = "ulaq_cancel_tag"
 
   private static let retryDelays: [TimeInterval] = [30, 120, 600, 1800, 3600]
   private static let queue = DispatchQueue(label: "io.ulaq.sdk.client", qos: .utility)
@@ -22,13 +26,15 @@ public enum UlaqClient {
   }
 
   private static func isValidNid(_ value: String) -> Bool {
-    guard !value.isEmpty, value.count <= 128 else { return false }
+    guard !value.isEmpty, value.count <= 128, value != ".", value != ".." else { return false }
     return value.unicodeScalars.allSatisfy { scalar in
       (scalar >= "A" && scalar <= "Z") ||
       (scalar >= "a" && scalar <= "z") ||
       (scalar >= "0" && scalar <= "9") ||
       scalar == "_" ||
-      scalar == "-"
+      scalar == "-" ||
+      scalar == "." ||
+      scalar == ":"
     }
   }
 
@@ -235,6 +241,31 @@ public enum UlaqClient {
     let nid = extractNid(from: userInfo) ?? ""
     UlaqLog.d("receipt fromUserInfo nid=\(nid) status=\(status)")
     receipt(nid: nid, status: status, completion: completion)
+  }
+
+  /// True when `userInfo` carries an Ulaq silent recall (`ulaq_action = "cancel"`) command.
+  public static func isCancelAction(_ userInfo: [AnyHashable: Any]) -> Bool {
+    if let direct = trimmed(userInfo[keyAction] as? String),
+       direct.caseInsensitiveCompare(actionCancel) == .orderedSame {
+      return true
+    }
+    if let data = userInfo["data"] as? [AnyHashable: Any],
+       let nested = trimmed(data[keyAction] as? String),
+       nested.caseInsensitiveCompare(actionCancel) == .orderedSame {
+      return true
+    }
+    return false
+  }
+
+  /// Extracts `(tag, nid)` from a recall `userInfo` dictionary.
+  public static func parseCancelTarget(from userInfo: [AnyHashable: Any]) -> (tag: String?, nid: String?) {
+    let data = userInfo["data"] as? [AnyHashable: Any]
+    let tag = trimmed(userInfo[keyCancelTag] as? String)
+      ?? trimmed(data?[keyCancelTag] as? String)
+    let nid = trimmed(userInfo[keyCancelNid] as? String)
+      ?? trimmed(data?[keyCancelNid] as? String)
+      ?? extractNid(from: userInfo)
+    return (tag, nid)
   }
 
   /// Extracts a valid `nid` from APNs/FCM `userInfo` (`nid`, `data.nid`, or

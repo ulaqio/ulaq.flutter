@@ -46,7 +46,7 @@ Or in `pubspec.yaml`:
 dependencies:
   firebase_core: ^5.2.0
   firebase_messaging: ^17.1.0
-  ulaq: ^1.2.0
+  ulaq: ^1.3.0
 ```
 
 > **Prerequisite:** Configure Firebase (`google-services.json` and `GoogleService-Info.plist`) for the same Firebase project whose Service Account JSON you uploaded in [ulaq.io](https://ulaq.io).
@@ -126,7 +126,7 @@ You can also pass `userId` directly to `Ulaq.init(...)` if the user is already s
 ### 3. Device Inbox (Last 7 Days)
 
 ```dart
-final List<InboxItem> items = await Ulaq.inbox();
+final List<UlaqInboxItem> items = await Ulaq.inbox();
 for (final item in items) {
   debugPrint('${item.nid}: ${item.notification?.title} (${item.sentAt})');
 }
@@ -149,12 +149,12 @@ unawaited(Ulaq.receipt(nid: nid, status: UlaqNotificationStatus.opened));
 Without a Notification Service Extension, iOS still reports **opened** and **foreground delivered** receipts automatically. To also count **delivered** while the app is terminated:
 
 1. In Xcode, add the **App Groups** capability to **both** `Runner` and your Notification Service Extension target using the exact identifier **`group.<mainBundleId>`** (e.g. `com.example.app` → `group.com.example.app`).
-2. Add **`UlaqCore`** to your Notification Service Extension target via **Swift Package Manager** (`https://github.com/ulaqio/ulaq.ios`, version `1.2.0`), or for legacy CocoaPods in `ios/Podfile`:
+2. Add **`UlaqCore`** to your Notification Service Extension target via **Swift Package Manager** (`https://github.com/ulaqio/ulaq.ios`, version `1.3.0`), or for legacy CocoaPods in `ios/Podfile`:
 
 ```ruby
 target 'NotificationService' do
   use_frameworks!
-  pod 'UlaqCore', :git => 'https://github.com/ulaqio/ulaq.ios.git', :tag => '1.2.0'
+  pod 'UlaqCore', :git => 'https://github.com/ulaqio/ulaq.ios.git', :tag => '1.3.0'
 end
 ```
 
@@ -193,8 +193,8 @@ final class NotificationService: UNNotificationServiceExtension {
 | `Ulaq.syncToken({token})` *(deprecated)* | Legacy alias for `Ulaq.syncRegistration()` kept for FCM token migration compatibility. |
 | `Ulaq.identify(userId)` | Binds this device to `userId` (1..128 chars) for multi-device fan-out and syncs `/hi`. |
 | `Ulaq.logout()` | Unlinks the bound `userId` from this device and syncs `/hi`. |
-| `Ulaq.inbox()` | Returns `List<InboxItem>` delivered to this install over the last 7 days. |
-| `Ulaq.receipt({required nid, required status})` | Sends `NotificationStatus.delivered` (`1`) or `NotificationStatus.opened` (`2`). |
+| `Ulaq.inbox()` | Returns `List<UlaqInboxItem>` delivered to this install over the last 7 days. |
+| `Ulaq.receipt({required nid, required status})` | Sends `UlaqNotificationStatus.delivered` (`1`) or `UlaqNotificationStatus.opened` (`2`). |
 | `Ulaq.setTestDevice({required enabled})` | Toggles QA test-device grouping in Ulaq Console and syncs `/hi`. |
 | `Ulaq.onBackgroundMessage(message)` | Optional Dart fallback for reporting `delivered` inside `FirebaseMessaging.onBackgroundMessage`. |
 | `Ulaq.attach()` | Attaches FCM listeners manually (called automatically by `Ulaq.init()`). |

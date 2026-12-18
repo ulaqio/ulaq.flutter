@@ -13,6 +13,7 @@ import io.flutter.plugin.common.MethodChannel.MethodCallHandler
 import io.flutter.plugin.common.MethodChannel.Result
 import io.flutter.plugin.common.PluginRegistry
 import io.ulaq.sdk.UlaqClient
+import io.ulaq.sdk.UlaqForegroundOptions
 
 /// Flutter MethodChannel bridge to the official `io.ulaq:ulaq-android` SDK.
 ///
@@ -86,6 +87,8 @@ class UlaqPlugin :
           return
         }
 
+        val fgMap = call.argument<Map<String, Any?>>("foregroundOptions")
+        val fgOptions = fgMap?.let { parseForegroundOptions(it) }
         val clientId = UlaqClient.init(
           context = ctx,
           projectId = projectId,
@@ -96,6 +99,8 @@ class UlaqPlugin :
           token = call.argument("token"),
           locale = call.argument("locale"),
           debugMode = call.argument("debugMode"),
+          showForegroundNotifications = call.argument("showForegroundNotifications"),
+          foregroundOptions = fgOptions,
         )
         result.success(clientId)
       }
@@ -115,6 +120,30 @@ class UlaqPlugin :
       "setTestDevice" -> {
         val enabled = call.argument<Boolean>("isTestDevice") ?: false
         UlaqClient.setTestDevice(ctx, enabled)
+        result.success(null)
+      }
+
+      "setShowForegroundNotifications" -> {
+        val enabled = call.argument<Boolean>("enabled") ?: true
+        UlaqClient.setShowForegroundNotifications(ctx, enabled)
+        result.success(null)
+      }
+
+      "setForegroundOptions" -> {
+        @Suppress("UNCHECKED_CAST")
+        val fgMap = call.arguments as? Map<String, Any?> ?: emptyMap()
+        UlaqClient.setForegroundOptions(ctx, parseForegroundOptions(fgMap))
+        result.success(null)
+      }
+
+      "isShowForegroundNotifications" -> {
+        result.success(UlaqClient.isShowForegroundNotifications(ctx))
+      }
+
+      "cancelNotification" -> {
+        val tag = call.argument<String>("tag")
+        val nid = call.argument<String>("nid")
+        UlaqClient.cancelNotification(ctx, tag = tag, nid = nid)
         result.success(null)
       }
 
@@ -158,6 +187,15 @@ class UlaqPlugin :
 
       else -> result.notImplemented()
     }
+  }
+
+  private fun parseForegroundOptions(map: Map<String, Any?>): UlaqForegroundOptions {
+    return UlaqForegroundOptions(
+      enabled = map["enabled"] as? Boolean ?: true,
+      sound = map["sound"] as? Boolean ?: true,
+      channelId = (map["channelId"] as? String)?.trim()?.takeIf { it.isNotEmpty() },
+      channelName = (map["channelName"] as? String)?.trim()?.takeIf { it.isNotEmpty() },
+    )
   }
 
   private fun isFidRegistrationEnabled(context: Context): Boolean {

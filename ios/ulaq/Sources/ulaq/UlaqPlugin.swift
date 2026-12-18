@@ -50,6 +50,20 @@ public class UlaqPlugin: NSObject, FlutterPlugin {
     return true
   }
 
+  @objc public func application(
+    _ application: UIApplication,
+    didReceiveRemoteNotification userInfo: [AnyHashable: Any],
+    fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void
+  ) -> Bool {
+    guard UlaqCore.isRecallNotification(userInfo) else {
+      return false
+    }
+    UlaqCore.handleBackgroundNotification(userInfo) {
+      completionHandler(.newData)
+    }
+    return true
+  }
+
   @objc(scene:willConnectToSession:options:)
   public func scene(
     _ scene: UIScene,
@@ -106,6 +120,11 @@ public class UlaqPlugin: NSObject, FlutterPlugin {
       }
       let enableLogs = args["enableLogs"] as? Bool ?? false
       UlaqConfig.setEnableLogs(enableLogs)
+      if let fgMap = args["foregroundOptions"] as? [String: Any] {
+        UlaqCore.setForegroundOptions(parseForegroundOptions(fgMap))
+      } else if let showForeground = args["showForegroundNotifications"] as? Bool {
+        UlaqCore.setShowForegroundNotifications(showForeground)
+      }
       let clientId = UlaqConfig.resolveClientId()
       UlaqLog.d("init saved projectId=\(projectId) clientId=\(clientId) isTestDevice=\(isTestDevice)")
       helloFromArgs(args)
@@ -119,6 +138,25 @@ public class UlaqPlugin: NSObject, FlutterPlugin {
       let enabled = args["isTestDevice"] as? Bool ?? false
       UlaqClient.setTestDevice(enabled)
       result(nil)
+
+    case "setShowForegroundNotifications":
+      let enabled = args["enabled"] as? Bool ?? true
+      UlaqCore.setShowForegroundNotifications(enabled)
+      result(nil)
+
+    case "setForegroundOptions":
+      UlaqCore.setForegroundOptions(parseForegroundOptions(args))
+      result(nil)
+
+    case "isShowForegroundNotifications":
+      result(UlaqCore.isShowForegroundNotifications())
+
+    case "cancelNotification":
+      let tag = stringArg(args, "tag")
+      let nid = stringArg(args, "nid")
+      UlaqCore.cancelNotification(tag: tag, nid: nid) {
+        result(nil)
+      }
 
     case "identify":
       guard let uid = stringArg(args, "userId"), uid.count <= 128 else {
@@ -172,6 +210,15 @@ public class UlaqPlugin: NSObject, FlutterPlugin {
       debugMode: args["debugMode"] as? Bool,
       isTestDevice: args["isTestDevice"] as? Bool,
       userId: stringArg(args, "userId")
+    )
+  }
+
+  private func parseForegroundOptions(_ args: [String: Any]) -> UlaqForegroundOptions {
+    UlaqForegroundOptions(
+      enabled: args["enabled"] as? Bool ?? true,
+      alert: args["alert"] as? Bool ?? true,
+      sound: args["sound"] as? Bool ?? true,
+      badge: args["badge"] as? Bool ?? true
     )
   }
 

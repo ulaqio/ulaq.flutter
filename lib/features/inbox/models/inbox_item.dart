@@ -9,28 +9,28 @@ Map<String, dynamic> _stringKeyedMap(Object? value) {
   );
 }
 
-InboxNotification? _notificationFromJson(Object? value) {
+UlaqInboxNotification? _notificationFromJson(Object? value) {
   if (value is! Map) {
     return null;
   }
-  return InboxNotification.fromJson(
+  return UlaqInboxNotification.fromJson(
     value.map((key, val) => MapEntry(key.toString(), val)),
   );
 }
 
-/// FCM `notification` block on an inbox row.
+/// FCM `notification` block on an Ulaq inbox row.
 @immutable
-class InboxNotification {
+class UlaqInboxNotification {
   /// Creates a notification payload.
-  const InboxNotification({
+  const UlaqInboxNotification({
     this.title,
     this.body,
     this.image,
   });
 
   /// Deserializes from a JSON map.
-  factory InboxNotification.fromJson(Map<String, dynamic> json) {
-    return InboxNotification(
+  factory UlaqInboxNotification.fromJson(Map<String, dynamic> json) {
+    return UlaqInboxNotification(
       title: json['title'] as String?,
       body: json['body'] as String?,
       image: json['image'] as String?,
@@ -54,12 +54,12 @@ class InboxNotification {
       };
 
   /// Returns a copy with updated fields.
-  InboxNotification copyWith({
+  UlaqInboxNotification copyWith({
     String? title,
     String? body,
     String? image,
   }) {
-    return InboxNotification(
+    return UlaqInboxNotification(
       title: title ?? this.title,
       body: body ?? this.body,
       image: image ?? this.image,
@@ -69,7 +69,7 @@ class InboxNotification {
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
-      other is InboxNotification &&
+      other is UlaqInboxNotification &&
           runtimeType == other.runtimeType &&
           title == other.title &&
           body == other.body &&
@@ -80,14 +80,14 @@ class InboxNotification {
 
   @override
   String toString() =>
-      'InboxNotification(title: $title, body: $body, image: $image)';
+      'UlaqInboxNotification(title: $title, body: $body, image: $image)';
 }
 
 /// One notification row returned by `Ulaq.inbox()`.
 @immutable
-class InboxItem {
+class UlaqInboxItem {
   /// Creates an inbox item.
-  const InboxItem({
+  const UlaqInboxItem({
     required this.nid,
     required this.sentAt,
     this.topic,
@@ -96,8 +96,8 @@ class InboxItem {
   });
 
   /// Deserializes from a JSON map.
-  factory InboxItem.fromJson(Map<String, dynamic> json) {
-    return InboxItem(
+  factory UlaqInboxItem.fromJson(Map<String, dynamic> json) {
+    return UlaqInboxItem(
       nid: json['nid'] as String,
       sentAt: DateTime.parse(json['sentAt'] as String),
       topic: json['topic'] as String?,
@@ -116,7 +116,7 @@ class InboxItem {
   final String? topic;
 
   /// Visible notification payload, when present.
-  final InboxNotification? notification;
+  final UlaqInboxNotification? notification;
 
   /// Custom data map from the send.
   final Map<String, dynamic> data;
@@ -131,14 +131,14 @@ class InboxItem {
       };
 
   /// Returns a copy with updated fields.
-  InboxItem copyWith({
+  UlaqInboxItem copyWith({
     String? nid,
     DateTime? sentAt,
     String? topic,
-    InboxNotification? notification,
+    UlaqInboxNotification? notification,
     Map<String, dynamic>? data,
   }) {
-    return InboxItem(
+    return UlaqInboxItem(
       nid: nid ?? this.nid,
       sentAt: sentAt ?? this.sentAt,
       topic: topic ?? this.topic,
@@ -150,7 +150,7 @@ class InboxItem {
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
-      other is InboxItem &&
+      other is UlaqInboxItem &&
           runtimeType == other.runtimeType &&
           nid == other.nid &&
           sentAt == other.sentAt &&
@@ -164,5 +164,5 @@ class InboxItem {
 
   @override
   String toString() =>
-      'InboxItem(nid: $nid, sentAt: $sentAt, topic: $topic, notification: $notification, data: $data)';
+      'UlaqInboxItem(nid: $nid, sentAt: $sentAt, topic: $topic, notification: $notification, data: $data)';
 }

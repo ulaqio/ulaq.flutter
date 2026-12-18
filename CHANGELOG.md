@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.3.0
+
+- **Breaking (Model Naming):** Prefixed public models with `Ulaq*` (`UlaqInboxItem`, `UlaqInboxNotification`, `UlaqNotificationStatus`) to prevent symbol collisions with host apps.
+- **Silent Notification Recall:** Added `Ulaq.cancelNotification(nid)`, `Ulaq.isRecallMessage(message)`, and `Ulaq.onBackgroundMessage(message)` backed by `io.ulaq:ulaq-android:1.3.0` and `UlaqCore 1.3.0`.
+- **Built-in Foreground Notifications:** Added `UlaqForegroundOptions`, `Ulaq.setForegroundOptions(options)`, and `Ulaq.setShowForegroundNotifications(enabled)` with parity across Android and iOS.
+- **Security Hardening:** Upgraded native Android (`1.3.0`) and iOS (`1.3.0`) bridges with aligned `nid` validation (`^[A-Za-z0-9._:-]{1,128}$`), HTTPS-only bounded image downloads, and reserved intent extra filtering.
+
 ## 1.2.0
 
 - **Zero-boilerplate automatic open tracking (non-destructive):** Removed `FirebaseMessaging.instance.getInitialMessage()` from `Ulaq.attach()` so host apps never lose cold-start deep links regardless of call order.

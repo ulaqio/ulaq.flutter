@@ -29,6 +29,9 @@ abstract final class Ulaq {
     r'^(?:[A-Za-z0-9_-]{11}|[cdef][A-Za-z0-9_-]{21})$',
   );
 
+  /// Valid notification identifier (`nid`) pattern aligned with Ulaq backend.
+  static final RegExp nidPattern = RegExp(r'^[A-Za-z0-9._:-]{1,128}$');
+
   static const _channel = MethodChannel('ulaq');
 
   static String? _clientId;
@@ -39,6 +42,8 @@ abstract final class Ulaq {
   static String? _registrationId;
   static String _sendBaseUrl = defaultSendBaseUrl;
   static bool _isTestDevice = false;
+  static UlaqForegroundOptions _foregroundOptions =
+      const UlaqForegroundOptions();
   static bool _fidEnabled = false;
   static bool _attached = false;
   static bool _initialized = false;
@@ -65,6 +70,13 @@ abstract final class Ulaq {
 
   /// True when this install is marked as a QA/test device.
   static bool get isTestDevice => _isTestDevice;
+
+  /// True when incoming notification pushes are automatically displayed while
+  /// the app is in the foreground on both Android and iOS (default: `true`).
+  static bool get showForegroundNotifications => _foregroundOptions.enabled;
+
+  /// Currently configured foreground notification presentation options.
+  static UlaqForegroundOptions get foregroundOptions => _foregroundOptions;
 
   /// True when Firebase Installation ID (FID) registration mode is active.
   static bool get isFidEnabled => _fidEnabled;
@@ -106,6 +118,7 @@ abstract final class Ulaq {
     _registrationId = null;
     _sendBaseUrl = defaultSendBaseUrl;
     _isTestDevice = false;
+    _foregroundOptions = const UlaqForegroundOptions();
     _fidEnabled = false;
     _attached = false;
     _initialized = false;
@@ -153,6 +166,8 @@ abstract final class Ulaq {
     bool? enableLogs,
     String? sendBaseUrl,
     bool? useFid,
+    bool showForegroundNotifications = true,
+    UlaqForegroundOptions? foregroundOptions,
   }) async {
     _logsEnabled = enableLogs ?? kDebugMode;
 
@@ -180,10 +195,14 @@ abstract final class Ulaq {
       throw ArgumentError.value(sendBaseUrl, 'sendBaseUrl', 'required');
     }
 
+    final effectiveForeground = foregroundOptions ??
+        UlaqForegroundOptions(enabled: showForegroundNotifications);
+
     _projectId = pid;
     _statsKey = key;
     _sendBaseUrl = sendUrl;
     _isTestDevice = isTestDevice;
+    _foregroundOptions = effectiveForeground;
     if (trimmedUserId != null && trimmedUserId.isNotEmpty) {
       _userId = trimmedUserId;
     }
@@ -216,12 +235,17 @@ abstract final class Ulaq {
       resolveLegacyToken: !_fidEnabled && !skipFirebaseAttachForTesting,
     );
     args['enableLogs'] = _logsEnabled;
+    args['showForegroundNotifications'] = effectiveForeground.enabled;
+    args['foregroundOptions'] = effectiveForeground.toMap();
 
     final id = await _channel.invokeMethod<String>('init', args);
     _clientId = id?.toLowerCase();
     _initialized = true;
     _log('init ok clientId=$_clientId');
     if (!skipFirebaseAttachForTesting) {
+      if (_platform() == 'ios') {
+        unawaited(_applyIosForegroundPresentation(effectiveForeground));
+      }
       attach();
       if (_fidEnabled) {
         unawaited(_registerFid());
@@ -294,8 +318,79 @@ abstract final class Ulaq {
     });
   }
 
+  /// Enables or disables automatic foreground notification display across both
+  /// Android (native Ulaq foreground renderer) and iOS (APNs presentation
+  /// options). Defaults to `true`.
+  static Future<void> setShowForegroundNotifications({
+    required bool enabled,
+  }) async {
+    _foregroundOptions = _foregroundOptions.copyWith(enabled: enabled);
+
+    if (_platform() == null) {
+      _log('setShowForegroundNotifications skip: unsupported platform');
+      return;
+    }
+
+    _log('setShowForegroundNotifications enabled=$enabled');
+    await _channel.invokeMethod<void>('setShowForegroundNotifications', {
+      'enabled': enabled,
+    });
+
+    if (_platform() == 'ios' && !skipFirebaseAttachForTesting) {
+      await _applyIosForegroundPresentation(_foregroundOptions);
+    }
+  }
+
+  /// Configures granular foreground notification presentation options across
+  /// Android and iOS.
+  static Future<void> setForegroundOptions(
+    UlaqForegroundOptions options,
+  ) async {
+    _foregroundOptions = options;
+
+    if (_platform() == null) {
+      _log('setForegroundOptions skip: unsupported platform');
+      return;
+    }
+
+    _log('setForegroundOptions $options');
+    await _channel.invokeMethod<void>('setForegroundOptions', options.toMap());
+
+    if (_platform() == 'ios' && !skipFirebaseAttachForTesting) {
+      await _applyIosForegroundPresentation(options);
+    }
+  }
+
+  /// Cancels an active notification from the device tray (Android) or
+  /// Notification Center (iOS) by [tag] and/or [nid].
+  static Future<void> cancelNotification({String? tag, String? nid}) async {
+    final cleanTag = _trimmedNonEmpty(tag);
+    final cleanNid = _trimmedNonEmpty(nid);
+    if (cleanTag == null && cleanNid == null) {
+      return;
+    }
+    if (_platform() == null) {
+      _log('cancelNotification skip: unsupported platform');
+      return;
+    }
+
+    _log('cancelNotification tag=$cleanTag nid=$cleanNid');
+    await _channel.invokeMethod<void>('cancelNotification', {
+      if (cleanTag != null) 'tag': cleanTag,
+      if (cleanNid != null) 'nid': cleanNid,
+    });
+  }
+
+  /// True when [message] carries an Ulaq silent recall (`ulaq_action = "cancel"`)
+  /// command. Host apps listening to `FirebaseMessaging.onMessage` can check
+  /// this to avoid displaying or processing recall control messages.
+  static bool isRecallMessage(RemoteMessage message) {
+    final action = message.data['ulaq_action']?.toString().trim().toLowerCase();
+    return action == 'cancel';
+  }
+
   /// Fetches this install's receipt inbox for the last 7 days.
-  static Future<List<InboxItem>> inbox() async {
+  static Future<List<UlaqInboxItem>> inbox() async {
     final projectId = _projectId;
     final statsKey = _statsKey;
     if (projectId == null || statsKey == null) {
@@ -308,7 +403,7 @@ abstract final class Ulaq {
     }
 
     final pathAndQuery =
-        '/$projectId/notifications/inbox/${Uri.encodeComponent(id)}';
+        '/${Uri.encodeComponent(projectId)}/notifications/inbox/${Uri.encodeComponent(id)}';
     final unix = DateTime.now().toUtc().millisecondsSinceEpoch ~/ 1000;
     final canonical = ['GET', pathAndQuery, '$unix', ''].join('\n');
     final digest = Hmac(
@@ -349,7 +444,7 @@ abstract final class Ulaq {
       return [
         for (final item in rows)
           if (item is Map)
-            InboxItem.fromJson(Map<String, dynamic>.from(item)),
+            UlaqInboxItem.fromJson(Map<String, dynamic>.from(item)),
       ];
     } finally {
       client.close(force: true);
@@ -396,6 +491,10 @@ abstract final class Ulaq {
       _onMessageSub = FirebaseMessaging.onMessage.listen(
         (message) {
           _log('onMessage data=${message.data}');
+          if (isRecallMessage(message)) {
+            unawaited(_handleRecallMessage(message));
+            return;
+          }
           unawaited(
             _receiptFromMessage(message, UlaqNotificationStatus.delivered),
           );
@@ -447,10 +546,16 @@ abstract final class Ulaq {
     }
   }
 
-  /// Optional Dart fallback for delivered receipts inside
-  /// `FirebaseMessaging.onBackgroundMessage`.
+  /// Optional Dart handler for `FirebaseMessaging.onBackgroundMessage`:
+  /// handles silent recall commands (`ulaq_action = "cancel"`, especially on
+  /// iOS where `firebase_messaging` may intercept background pushes first) and
+  /// posts delivered receipts for normal messages.
   static Future<void> onBackgroundMessage(RemoteMessage message) async {
     _log('onBackgroundMessage data=${message.data}');
+    if (isRecallMessage(message)) {
+      await _handleRecallMessage(message);
+      return;
+    }
     await _receiptFromMessage(message, UlaqNotificationStatus.delivered);
   }
 
@@ -591,8 +696,11 @@ abstract final class Ulaq {
   }) async {
     final trimmed = nid.trim();
 
-    if (trimmed.isEmpty) {
-      _log('receipt skip: empty nid');
+    if (trimmed.isEmpty ||
+        trimmed == '.' ||
+        trimmed == '..' ||
+        !nidPattern.hasMatch(trimmed)) {
+      _log('receipt skip: invalid nid');
       return;
     }
 
@@ -606,6 +714,36 @@ abstract final class Ulaq {
       'nid': trimmed,
       'status': status.id,
     });
+  }
+
+  static Future<void> _handleRecallMessage(RemoteMessage message) async {
+    try {
+      final tag = _trimmedNonEmpty(
+        message.data['ulaq_cancel_tag']?.toString(),
+      );
+      final nid = _trimmedNonEmpty(
+        message.data['ulaq_cancel_nid']?.toString(),
+      ) ??
+          _trimmedNonEmpty(message.data['nid']?.toString());
+      await cancelNotification(tag: tag, nid: nid);
+    } on Object catch (error) {
+      _logError('handleRecallMessage error: $error');
+    }
+  }
+
+  static Future<void> _applyIosForegroundPresentation(
+    UlaqForegroundOptions options,
+  ) async {
+    try {
+      await FirebaseMessaging.instance
+          .setForegroundNotificationPresentationOptions(
+        alert: options.enabled && options.alert,
+        badge: options.enabled && options.badge,
+        sound: options.enabled && options.sound,
+      );
+    } on Object catch (error) {
+      _logError('setForegroundNotificationPresentationOptions error: $error');
+    }
   }
 
   static Future<void> _receiptFromMessage(

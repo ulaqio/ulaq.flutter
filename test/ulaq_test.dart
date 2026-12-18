@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
+import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ulaq/ulaq.dart';
@@ -225,14 +226,15 @@ void main() {
   });
 
   group('Ulaq.receipt', () {
-    test('skips empty nid and forwards trimmed nid + status id', () async {
-      await Ulaq.receipt(nid: '   ', status: NotificationStatus.opened);
+    test('skips empty or invalid nid and forwards trimmed nid + status id', () async {
+      await Ulaq.receipt(nid: '   ', status: UlaqNotificationStatus.opened);
+      await Ulaq.receipt(nid: '../bad', status: UlaqNotificationStatus.opened);
       expect(calls, isEmpty);
 
-      await Ulaq.receipt(nid: '  order-42  ', status: NotificationStatus.opened);
+      await Ulaq.receipt(nid: '  order.42:v1  ', status: UlaqNotificationStatus.opened);
       expect(calls, hasLength(1));
       expect(calls.first.method, 'receipt');
-      expect(calls.first.arguments, {'nid': 'order-42', 'status': 2});
+      expect(calls.first.arguments, {'nid': 'order.42:v1', 'status': 2});
     });
   });
 
@@ -285,6 +287,7 @@ void main() {
         Ulaq.inbox,
         _RealHttpOverrides(),
       );
+      expect(items, isA<List<UlaqInboxItem>>());
       expect(items, hasLength(1));
       expect(items.first.nid, 'n-100');
       expect(items.first.notification?.title, 'Hello');
@@ -303,6 +306,85 @@ void main() {
       ).convert(utf8.encode(canonical));
       final expectedSig = base64Encode(digest.bytes);
       expect(capturedSig, expectedSig);
+    });
+  });
+
+  group('Foreground notifications & recall', () {
+    test('defaults showForegroundNotifications to true and toggles natively',
+        () async {
+      await Ulaq.init(
+        projectId: 'proj_pub_1',
+        statsKey: 'stats_sec_1',
+        enableLogs: false,
+      );
+
+      expect(Ulaq.showForegroundNotifications, isTrue);
+      final initCall = calls.singleWhere((c) => c.method == 'init');
+      final initArgs = Map<String, Object?>.from(
+        initCall.arguments as Map<Object?, Object?>,
+      );
+      expect(initArgs['showForegroundNotifications'], isTrue);
+
+      calls.clear();
+      await Ulaq.setShowForegroundNotifications(enabled: false);
+      expect(Ulaq.showForegroundNotifications, isFalse);
+      expect(calls, hasLength(1));
+      expect(calls.first.method, 'setShowForegroundNotifications');
+      expect(
+        (calls.first.arguments as Map<Object?, Object?>)['enabled'],
+        isFalse,
+      );
+
+      calls.clear();
+      const customFg = UlaqForegroundOptions(
+        enabled: true,
+        alert: true,
+        sound: false,
+        badge: false,
+        channelId: 'news_silent',
+        channelName: 'News',
+      );
+      await Ulaq.setForegroundOptions(customFg);
+      expect(Ulaq.foregroundOptions, customFg);
+      expect(Ulaq.showForegroundNotifications, isTrue);
+      expect(calls, hasLength(1));
+      expect(calls.first.method, 'setForegroundOptions');
+      expect(calls.first.arguments, customFg.toMap());
+    });
+
+    test('detects recall messages and cancels without posting receipt',
+        () async {
+      await Ulaq.init(
+        projectId: 'proj_pub_1',
+        statsKey: 'stats_sec_1',
+        enableLogs: false,
+      );
+      calls.clear();
+
+      const recallMsg = RemoteMessage(
+        data: <String, dynamic>{
+          'ulaq_action': 'cancel',
+          'ulaq_cancel_tag': 'tag_99',
+          'ulaq_cancel_nid': 'nid_99',
+        },
+      );
+      expect(Ulaq.isRecallMessage(recallMsg), isTrue);
+
+      await Ulaq.onBackgroundMessage(recallMsg);
+      expect(calls, hasLength(1));
+      expect(calls.first.method, 'cancelNotification');
+      final cancelArgs = Map<String, Object?>.from(
+        calls.first.arguments as Map<Object?, Object?>,
+      );
+      expect(cancelArgs['tag'], 'tag_99');
+      expect(cancelArgs['nid'], 'nid_99');
+
+      calls.clear();
+      const normalMsg = RemoteMessage(data: <String, dynamic>{'nid': 'nid_1'});
+      expect(Ulaq.isRecallMessage(normalMsg), isFalse);
+      await Ulaq.onBackgroundMessage(normalMsg);
+      expect(calls, hasLength(1));
+      expect(calls.first.method, 'receipt');
     });
   });
 }

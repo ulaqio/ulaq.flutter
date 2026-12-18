@@ -1,5 +1,25 @@
 import Foundation
 
+/// Granular foreground notification presentation options for iOS.
+public struct UlaqForegroundOptions: Equatable, Sendable {
+  public let enabled: Bool
+  public let alert: Bool
+  public let sound: Bool
+  public let badge: Bool
+
+  public init(
+    enabled: Bool = true,
+    alert: Bool = true,
+    sound: Bool = true,
+    badge: Bool = true
+  ) {
+    self.enabled = enabled
+    self.alert = alert
+    self.sound = sound
+    self.badge = badge
+  }
+}
+
 /// Device metadata included on `/hi` registration requests.
 public struct UlaqDeviceFields {
   public let isEmulator: Bool
@@ -47,6 +67,10 @@ public enum UlaqConfig {
   public static let userIdClearedKey = "ulaq.user_id_cleared"
   public static let registrationKey = "ulaq.registration"
   public static let enableLogsKey = "ulaq.enable_logs"
+  public static let showForegroundNotificationsKey = "ulaq.show_foreground_notifications"
+  public static let foregroundAlertKey = "ulaq.foreground_alert"
+  public static let foregroundSoundKey = "ulaq.foreground_sound"
+  public static let foregroundBadgeKey = "ulaq.foreground_badge"
   public static let helloHashKey = "ulaq.hello_hash"
   public static let helloSentAtKey = "ulaq.hello_sent_at"
   /// 24-hour TTL for unchanged device hello payloads.
@@ -54,7 +78,7 @@ public enum UlaqConfig {
   public static let defaultBaseUrl = "https://stats.ulaq.io"
 
   /// SDK version (keep aligned with VERSION).
-  public static let sdkVersion = "1.2.0"
+  public static let sdkVersion = "1.3.0"
 
   public static func defaults() -> UserDefaults {
     guard let suiteName = resolveAppGroupId(),
@@ -90,6 +114,10 @@ public enum UlaqConfig {
       userIdKey,
       userIdClearedKey,
       enableLogsKey,
+      showForegroundNotificationsKey,
+      foregroundAlertKey,
+      foregroundSoundKey,
+      foregroundBadgeKey,
       helloHashKey,
       helloSentAtKey,
       sentReceiptsKey,
@@ -188,6 +216,52 @@ public enum UlaqConfig {
 
   public static func syncLogging() {
     UlaqLog.enabled = defaults().bool(forKey: enableLogsKey)
+  }
+
+  public static func setShowForegroundNotifications(_ enabled: Bool) {
+    let store = defaults()
+    store.set(enabled, forKey: showForegroundNotificationsKey)
+    store.synchronize()
+  }
+
+  /// True when foreground notifications should be displayed (default: `true`).
+  public static func showForegroundNotifications() -> Bool {
+    let store = defaults()
+    guard store.object(forKey: showForegroundNotificationsKey) != nil else {
+      return true
+    }
+    return store.bool(forKey: showForegroundNotificationsKey)
+  }
+
+  public static func setForegroundOptions(_ options: UlaqForegroundOptions) {
+    let store = defaults()
+    store.set(options.enabled, forKey: showForegroundNotificationsKey)
+    store.set(options.alert, forKey: foregroundAlertKey)
+    store.set(options.sound, forKey: foregroundSoundKey)
+    store.set(options.badge, forKey: foregroundBadgeKey)
+    store.synchronize()
+  }
+
+  public static func foregroundOptions() -> UlaqForegroundOptions {
+    let store = defaults()
+    let enabled = store.object(forKey: showForegroundNotificationsKey) != nil
+      ? store.bool(forKey: showForegroundNotificationsKey)
+      : true
+    let alert = store.object(forKey: foregroundAlertKey) != nil
+      ? store.bool(forKey: foregroundAlertKey)
+      : true
+    let sound = store.object(forKey: foregroundSoundKey) != nil
+      ? store.bool(forKey: foregroundSoundKey)
+      : true
+    let badge = store.object(forKey: foregroundBadgeKey) != nil
+      ? store.bool(forKey: foregroundBadgeKey)
+      : true
+    return UlaqForegroundOptions(
+      enabled: enabled,
+      alert: alert,
+      sound: sound,
+      badge: badge
+    )
   }
 
   public static let pendingQueueKey = "ulaq.pending_queue"
