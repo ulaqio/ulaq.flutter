@@ -550,6 +550,15 @@ abstract final class Ulaq {
   /// handles silent recall commands (`ulaq_action = "cancel"`, especially on
   /// iOS where `firebase_messaging` may intercept background pushes first) and
   /// posts delivered receipts for normal messages.
+  ///
+  /// **Android note:** `io.ulaq:ulaq-android`'s native `UlaqMessagingReceiver`
+  /// already handles both background delivered receipts and silent recalls
+  /// without booting a background FlutterEngine. Only register
+  /// `FirebaseMessaging.onBackgroundMessage` on iOS (e.g.
+  /// `if (!Platform.isAndroid)`), or if your app runs its own Dart background
+  /// logic; otherwise consider adding
+  /// `firebase_messaging_background_handler_enabled = false` in
+  /// `AndroidManifest.xml` to prevent unnecessary background engine startups.
   static Future<void> onBackgroundMessage(RemoteMessage message) async {
     _log('onBackgroundMessage data=${message.data}');
     if (isRecallMessage(message)) {

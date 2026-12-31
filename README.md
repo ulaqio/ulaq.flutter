@@ -46,7 +46,7 @@ Or in `pubspec.yaml`:
 dependencies:
   firebase_core: ^5.2.0
   firebase_messaging: ^17.1.0
-  ulaq: ^1.3.0
+  ulaq: ^1.3.1
 ```
 
 > **Prerequisite:** Configure Firebase (`google-services.json` and `GoogleService-Info.plist`) for the same Firebase project whose Service Account JSON you uploaded in [ulaq.io](https://ulaq.io).
@@ -196,7 +196,7 @@ final class NotificationService: UNNotificationServiceExtension {
 | `Ulaq.inbox()` | Returns `List<UlaqInboxItem>` delivered to this install over the last 7 days. |
 | `Ulaq.receipt({required nid, required status})` | Sends `UlaqNotificationStatus.delivered` (`1`) or `UlaqNotificationStatus.opened` (`2`). |
 | `Ulaq.setTestDevice({required enabled})` | Toggles QA test-device grouping in Ulaq Console and syncs `/hi`. |
-| `Ulaq.onBackgroundMessage(message)` | Optional Dart fallback for reporting `delivered` inside `FirebaseMessaging.onBackgroundMessage`. |
+| `Ulaq.onBackgroundMessage(message)` | Optional Dart handler for `FirebaseMessaging.onBackgroundMessage` (register on iOS only unless your app needs custom Dart background work — Android `UlaqMessagingReceiver` already handles receipts and recall natively without booting a background `FlutterEngine`). |
 | `Ulaq.attach()` | Attaches FCM listeners manually (called automatically by `Ulaq.init()`). |
 | `Ulaq.isFid(value)` | Returns `true` when `value` matches the 22-character Firebase Installation ID format. |
 | `Ulaq.getClientId()` / `Ulaq.clientId` | Retrieves persistent lowercase install UUID (async from native / sync cached after `init`). |

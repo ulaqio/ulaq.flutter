@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.3.1
+
+- Upgraded `io.ulaq:ulaq-android` to `1.3.1` (eliminates Android background BroadcastReceiver ANRs via hard 4.5s `goAsync()` watchdog lease, isolated daemon executors, zero main-thread `SharedPreferences`/Binder IPC in `UlaqMessagingReceiver` and `UlaqInitProvider`, and `QueuedWork`-free background preference persistence).
+- Removed synchronous main-thread `UlaqClient.syncLogging()` from `UlaqPlugin.onAttachedToEngine()` (`attachLifecycle` now syncs logging asynchronously).
+- Documented Android native background handling vs iOS-only `FirebaseMessaging.onBackgroundMessage` usage so host apps avoid redundant background `FlutterEngine` cold starts.
+
 ## 1.3.0
 
 - **Breaking (Model Naming):** Prefixed public models with `Ulaq*` (`UlaqInboxItem`, `UlaqInboxNotification`, `UlaqNotificationStatus`) to prevent symbol collisions with host apps.

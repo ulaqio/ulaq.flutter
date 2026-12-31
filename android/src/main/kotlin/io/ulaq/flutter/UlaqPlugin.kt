@@ -33,7 +33,6 @@ class UlaqPlugin :
     context = binding.applicationContext
     channel = MethodChannel(binding.binaryMessenger, "ulaq")
     channel.setMethodCallHandler(this)
-    UlaqClient.syncLogging(binding.applicationContext)
     UlaqClient.attachLifecycle(binding.applicationContext)
   }
 
